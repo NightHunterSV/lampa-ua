@@ -1,0 +1,6 @@
+node_modules/
+.wrangler/
+vendor/
+test/out/
+.dev.vars
+build/

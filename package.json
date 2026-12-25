@@ -1,0 +1,17 @@
+{
+  "name": "lampa-ua",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lampa plugin: Ukrainian online sources",
+  "scripts": {
+    "dev": "node scripts/dev-server.js",
+    "test:source": "node scripts/try-source.js",
+    "test:top": "node scripts/test-top.js",
+    "deploy:worker": "node scripts/build.js && wrangler deploy",
+    "build": "node scripts/build.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}
