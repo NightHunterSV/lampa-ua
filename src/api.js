@@ -41,15 +41,73 @@ export function applicable(src, meta) {
 export async function runSource(src, meta, { timeout = 12000, log } = {}) {
   const ctx = createContext({ timeout: Math.min(timeout, 10000), log });
   const started = Date.now();
+  let timer;
   try {
     const content = await Promise.race([
       src.find(meta, ctx),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('source timeout')), timeout)),
+      new Promise((_, rej) => {
+        timer = setTimeout(() => rej(new Error('source timeout')), timeout);
+      }),
     ]);
+    clearTimeout(timer);
     return { source: src.id, name: src.name, ms: Date.now() - started, content: content || null };
   } catch (e) {
+    clearTimeout(timer);
     return { source: src.id, name: src.name, ms: Date.now() - started, error: String(e.message || e), code: e.code };
   }
+}
+
+// HLS pass-through for video hosts whose segments only allow their own origin in CORS
+// (ashdi.vip segments answer `Access-Control-Allow-Origin: https://ashdi.vip`), which breaks
+// hls.js in browsers. Only whitelisted hosts, so this is not an open proxy.
+const HLS_HOSTS = [/(^|\.)ashdi\.vip$/];
+
+function hlsAllowed(u) {
+  try {
+    const h = new URL(u);
+    return h.protocol === 'https:' && HLS_HOSTS.some((re) => re.test(h.hostname));
+  } catch {
+    return false;
+  }
+}
+
+async function proxyHls(request, url) {
+  const target = url.searchParams.get('u');
+  if (!target || !hlsAllowed(target)) return json({ error: 'host not allowed' }, 403);
+  const headers = { 'User-Agent': 'Mozilla/5.0', Referer: 'https://ashdi.vip/' };
+  const range = request.headers.get('range');
+  if (range) headers.Range = range;
+  const res = await fetch(target, { headers });
+  const type = res.headers.get('content-type') || '';
+  const isPlaylist = /mpegurl/i.test(type) || /\.m3u8(\?|$)/.test(target);
+  if (isPlaylist) {
+    const text = await res.text();
+    const self = `${url.origin}/api/hls?u=`;
+    const rewrite = (ref) => {
+      const abs = new URL(ref, target).toString();
+      return hlsAllowed(abs) ? self + encodeURIComponent(abs) : abs;
+    };
+    const out = text
+      .split('\n')
+      .map((line) => {
+        const l = line.trim();
+        if (!l) return line;
+        if (l.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (_, u) => `URI="${rewrite(u)}"`);
+        return rewrite(l);
+      })
+      .join('\n');
+    return new Response(out, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'public, max-age=60', ...CORS },
+    });
+  }
+  const h = new Headers(CORS);
+  for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control']) {
+    const v = res.headers.get(k);
+    if (v) h.set(k, v);
+  }
+  h.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range');
+  return new Response(res.body, { status: res.status, headers: h });
 }
 
 const cache = new Map(); // per-isolate memory cache
@@ -90,6 +148,8 @@ export async function handleApi(request) {
       return json({ error: String(e.message || e), code: e.code }, 502);
     }
   }
+
+  if (url.pathname === '/api/hls') return proxyHls(request, url);
 
   if (url.pathname === '/api/health') return json({ ok: true, sources: sources.length });
   return null;

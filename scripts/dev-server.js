@@ -39,11 +39,13 @@ http
     const t = Date.now();
     try {
       if (url.pathname.startsWith('/api/')) {
-        const r = await handleApi(new Request(url, { method: req.method }));
+        const headers = {};
+        if (req.headers.range) headers.range = req.headers.range;
+        const r = await handleApi(new Request(url, { method: req.method, headers }));
         if (r) {
           res.writeHead(r.status, Object.fromEntries(r.headers));
           res.end(Buffer.from(await r.arrayBuffer()));
-          console.log(`${req.method} ${url.pathname}${url.search.slice(0, 90)} ${r.status} ${Date.now() - t}ms`);
+          if (url.pathname !== "/api/hls") console.log(`${req.method} ${url.pathname}${url.search.slice(0, 90)} ${r.status} ${Date.now() - t}ms`);
           return;
         }
       }

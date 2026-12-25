@@ -31,6 +31,9 @@ export function decodeEntities(s = '') {
     .replace(/&laquo;/g, '«')
     .replace(/&raquo;/g, '»')
     .replace(/&nbsp;/g, ' ')
+    .replace(/&bull;/g, '•')
+    .replace(/&ndash;/g, '–')
+    .replace(/&mdash;/g, '—')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');

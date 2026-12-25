@@ -58,12 +58,13 @@ async function resolveVariant(ctx, variant, voice) {
 
 // Season number of a sibling page relative to the base title, or null if it is not a plain season.
 function seasonOf(cand, baseTitle, baseEn) {
-  if (/частина|part\s*\d|film|фільм/i.test(`${cand.title} ${cand.original_title || ''}`)) return null;
+  if (/частина|фільм/i.test(cand.title)) return null;
   const b = norm(baseTitle);
   const t = norm(cand.title);
   if (t === b) return 1;
   if (!t.startsWith(b + ' ')) {
     const en = norm(cand.original_title || '');
+    if (/part\s*\d|movie|film/i.test(en)) return null;
     const m = baseEn && en.startsWith(norm(baseEn) + ' ') && en.match(/season (\d+)$/);
     return m ? +m[1] : null;
   }
@@ -114,6 +115,7 @@ async function seasonStreams(ctx, slug, season) {
       // voice starts later than the probed episode; keep it, resolve() will tell
     }
     for (const ep of epList(v)) {
+      if (ep < 1) continue; // ep 0 = trailers / PV
       out.push({
         voice: voiceLabel(v),
         season,
@@ -168,8 +170,10 @@ export default {
     const url = `${SITE}/anime/${best.slug}`;
 
     if (meta.type === 'tv' && best.type === 'tv') {
-      // sibling seasons are usually in the uk-title search results
-      const seasons = seasonsFor(best, cands);
+      // sibling seasons are usually in the search results for the site's own title
+      let pool = cands;
+      if (norm(best.title) !== norm(meta.title || '')) pool = cands.concat(await search(ctx, best.title).catch(() => []));
+      const seasons = seasonsFor(best, pool);
       const lists = await Promise.all(seasons.map(([n, c]) => seasonStreams(ctx, c.slug, n).catch(() => [])));
       const streams = lists
         .flat()

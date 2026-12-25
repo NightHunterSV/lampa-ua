@@ -63,6 +63,25 @@
     var asian = ['ja', 'zh', 'ko'].indexOf(movie.original_language) >= 0;
     return animation && asian;
   }
+  // Some video hosts (ashdi.vip) restrict CORS on segments to their own origin. hls.js in the
+  // browser / TV web apps then can't load them, so those go through the plugin server.
+  // The Android app plays via a native player without CORS, so it gets direct links.
+  var PROXY_HOSTS = /^https:\/\/([a-z0-9-]+\.)*ashdi\.vip\//i;
+  function needProxy() {
+    var mode = Lampa.Storage.get('ua_online_proxy', 'auto');
+    if (mode === 'on') return true;
+    if (mode === 'off') return false;
+    try {
+      return !Lampa.Platform.is('android');
+    } catch (e) {
+      return true;
+    }
+  }
+  function videoUrl(u) {
+    if (u && PROXY_HOSTS.test(u) && needProxy()) return api() + '/api/hls?u=' + encodeURIComponent(u);
+    return u;
+  }
+
   function yearOf(movie) {
     return ((movie.release_date || movie.first_air_date || '') + '').slice(0, 4);
   }
@@ -189,7 +208,12 @@
       if (destroyed) return;
       pending--;
       results[src.id] = r;
-      if (!state.source && r.content && r.content.streams && r.content.streams.length) {
+      if (state.source) {
+        // list is already shown: don't steal focus, only refresh the header
+        drawHead();
+        return;
+      }
+      if (r.content && r.content.streams && r.content.streams.length) {
         state.source = src.id;
         resetFilters();
       }
@@ -272,19 +296,37 @@
       return b;
     }
 
-    function draw() {
+    function drawHead() {
       if (destroyed) return;
-      self.activity.loader(false);
+      var focusedIdx = head.children().index(head.find('.focus'));
       head.empty();
-      scroll.clear();
       var c = current();
-
+      var found = sourcesList.filter(function (s) {
+        return results[s.id] && results[s.id].content;
+      }).length;
       var srcLabel = state.source ? results[state.source].name : pending ? 'Пошук…' : '—';
+      if (found > 1 || pending) srcLabel += ' (' + found + (pending ? '+…' : '') + ')';
       head.append(button('Джерело', srcLabel, chooseSource));
       var seasons = seasonsOf(c);
       if (seasons.length) head.append(button('Сезон', state.season, chooseSeason));
       var voices = voicesOf(c, state.season);
       if (voices.length > 1 || (voices.length === 1 && seasons.length)) head.append(button('Озвучка', state.voice, chooseVoice));
+      var active = Lampa.Activity.active();
+      if (active && active.activity === self.activity && Lampa.Controller.enabled().name === 'content') {
+        if (focusedIdx >= 0) last = head.children().eq(focusedIdx)[0];
+        else if (last && !document.body.contains(last)) last = null;
+        Lampa.Controller.collectionSet(html);
+        Lampa.Controller.collectionFocus(last || false, html);
+      }
+    }
+
+    function draw() {
+      if (destroyed) return;
+      self.activity.loader(false);
+      last = null;
+      scroll.clear();
+      drawHead();
+      var c = current();
 
       if (!c) {
         var found = sourcesList.filter(function (s) {
@@ -300,7 +342,9 @@
       } else {
         var items = visible();
         items.forEach(function (s, i) {
-          scroll.append(item(s, i, items));
+          var el = item(s, i, items);
+          if (i === 0) last = el[0];
+          scroll.append(el);
         });
         if (!items.length) scroll.append($('<div class="ua-online__empty">Порожньо</div>'));
       }
@@ -321,7 +365,7 @@
     }
 
     function item(s, index, list) {
-      var title = s.season ? (s.episode ? s.episode + '. ' : '') + (s.title && !/^серія \d+$/i.test(s.title) ? s.title : 'Серія ' + (s.episode || index + 1)) : meta.title;
+      var title = s.season ? (s.episode ? s.episode + '. ' : '') + (s.title && !/^(серія\s*\d+|\d+\s*серія|епізод\s*\d+|episode\s*\d+|\d+)$/i.test(s.title.trim()) ? s.title : 'Серія ' + (s.episode || index + 1)) : meta.title;
       var info = [];
       info.push(s.voice || 'Українська');
       if (s.quality) info.push(Object.keys(s.quality).join(' / '));
@@ -382,8 +426,11 @@
 
     function toPlayer(s) {
       var title = meta.title + (s.season ? ' / S' + s.season + 'E' + s.episode : '') + (s.voice ? ' · ' + s.voice : '');
-      var data = { title: title, url: s.file, timeline: s._view || undefined, card: movie };
-      if (s.quality) data.quality = s.quality;
+      var data = { title: title, url: videoUrl(s.file), timeline: s._view || undefined, card: movie };
+      if (s.quality) {
+        data.quality = {};
+        for (var q in s.quality) data.quality[q] = videoUrl(s.quality[q]);
+      }
       if (s.subtitles) data.subtitles = s.subtitles;
       return data;
     }
@@ -587,6 +634,16 @@
       param: { name: STORAGE_API, type: 'input', values: '', default: '' },
       field: { name: 'Адреса сервера', description: 'Порожньо = ' + (API || 'не задано') },
       onChange: function () {},
+    });
+    Lampa.SettingsApi.addParam({
+      component: 'ua_online',
+      param: {
+        name: 'ua_online_proxy',
+        type: 'select',
+        values: { auto: 'Авто (крім Android)', on: 'Завжди', off: 'Ніколи' },
+        default: 'auto',
+      },
+      field: { name: 'Проксі для відео ashdi', description: 'Потрібен у браузері та на ТВ, де плеєр перевіряє CORS' },
     });
     Lampa.SettingsApi.addParam({
       component: 'ua_online',

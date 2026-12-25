@@ -75,7 +75,16 @@ export default {
       const best = pickBest([{ ...c, year }], meta, { minScore: 0.8 });
       if (!best) continue;
       if (meta.type === 'tv') {
-        const streams = await episodes(ctx, c.url, html);
+        let streams = await episodes(ctx, c.url, html);
+        if (!streams.length) {
+          // older series: one zetvideo "serial" iframe with a full season/voice playlist
+          const ifr = players(html);
+          if (ifr.length) {
+            streams = (await extractPlayer(ctx, ifr[0], { referer: SITE + '/', voice: 'UAFlix' })).filter(
+              (s) => s.file && s.season,
+            );
+          }
+        }
         if (streams.length) return { title: c.title, url: c.url, streams };
         continue;
       }
