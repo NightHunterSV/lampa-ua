@@ -26,7 +26,26 @@ function looksBlocked(status, text) {
   return text.length < 20000 && BOT_MARKERS.slice(0, 2).some((m) => text.includes(m));
 }
 
-export function createContext({ timeout = 10000, log = () => {} } = {}) {
+// Device relay: pages of hosts that block our server (e.g. Cloudflare IPs) are fetched by the
+// viewer's device (Lampa on a TV / Android) and handed back. A missing page is recorded in
+// relay.need and the request fails with NeedFetchError; the client fetches and calls again.
+export class NeedFetchError extends Error {
+  constructor(url) {
+    super('device fetch needed: ' + url);
+    this.code = 'NEED_FETCH';
+  }
+}
+
+export function hostMatches(url, hosts) {
+  try {
+    const h = new URL(url).hostname;
+    return hosts.some((x) => h === x || h.endsWith('.' + x));
+  } catch {
+    return false;
+  }
+}
+
+export function createContext({ timeout = 10000, log = () => {}, relay = null } = {}) {
   // Respect rate limits: on HTTP 429 wait (Retry-After or 3s/6s) and retry, max 2 times.
   async function request(url, opts = {}) {
     for (let attempt = 0; ; attempt++) {
@@ -42,6 +61,17 @@ export function createContext({ timeout = 10000, log = () => {} } = {}) {
   }
 
   async function requestOnce(url, { method = 'GET', headers = {}, body, referer, raw = false } = {}) {
+    if (relay && method === 'GET' && !raw && hostMatches(url, relay.hosts)) {
+      const key = url.split('#')[0];
+      const text = relay.pages[key];
+      if (typeof text === 'string') {
+        log(`RELAY ${url} ${text.length}b`);
+        if (looksBlocked(200, text)) throw new BlockedError(url);
+        return { status: 200, url, text };
+      }
+      if (!relay.need.some((n) => n.url === key)) relay.need.push({ url: key, referer });
+      throw new NeedFetchError(key);
+    }
     const h = {
       'User-Agent': UA,
       Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',

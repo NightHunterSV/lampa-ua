@@ -160,6 +160,7 @@ export default {
   id: 'uani',
   name: 'UAni',
   site: SITE,
+  hosts: ["uani.fun", "ashdi.vip"],
   types: ['movie', 'tv'],
   animeOnly: true,
 

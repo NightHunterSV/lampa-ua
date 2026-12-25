@@ -41,13 +41,32 @@ http
       if (url.pathname.startsWith('/api/')) {
         const headers = {};
         if (req.headers.range) headers.range = req.headers.range;
-        const r = await handleApi(new Request(url, { method: req.method, headers }));
+        // read POST body (device relay pages)
+        let body;
+        if (req.method === 'POST') {
+          const chunks = [];
+          for await (const c of req) chunks.push(c);
+          body = Buffer.concat(chunks).toString();
+        }
+        const r = await handleApi(new Request(url, { method: req.method, headers, body }), {
+          RELAY_HOSTS: process.env.RELAY_HOSTS || '',
+          DISABLED_SOURCES: process.env.DISABLED_SOURCES || '',
+        });
         if (r) {
           res.writeHead(r.status, Object.fromEntries(r.headers));
           res.end(Buffer.from(await r.arrayBuffer()));
           if (url.pathname !== "/api/hls") console.log(`${req.method} ${url.pathname}${url.search.slice(0, 90)} ${r.status} ${Date.now() - t}ms`);
           return;
         }
+      }
+      // TEST ONLY: lets a desktop browser imitate a TV app that may fetch any site (see README)
+      if (url.pathname === '/__devfetch' && process.env.RELAY_HOSTS) {
+        const u = url.searchParams.get('u') || '';
+        const ok = process.env.RELAY_HOSTS.split(',').some((h) => new URL(u).hostname.endsWith(h));
+        if (!ok) { res.writeHead(403); return res.end(); }
+        const r = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)' } });
+        res.writeHead(r.status, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+        return res.end(await r.text());
       }
       if (url.pathname === '/ua.js') return serveFile(res, path.join(ROOT, 'plugin', 'ua.js'));
       const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';

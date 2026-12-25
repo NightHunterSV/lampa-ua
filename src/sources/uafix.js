@@ -55,6 +55,7 @@ export default {
   id: 'uafix',
   name: 'UAFlix',
   site: SITE,
+  hosts: ["uafix.net", "zetvideo.net"],
   types: ['movie', 'tv'],
 
   async find(meta, ctx) {

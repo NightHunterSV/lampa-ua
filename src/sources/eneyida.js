@@ -31,6 +31,8 @@ function players(html) {
   const list = [];
   for (const m of html.matchAll(/<iframe[^>]+src=["']((?:https?:)?\/\/[^"']+)["']/gi)) {
     if (/[?&]tr=1/.test(m[1]) || /youtube/.test(m[1])) continue;
+    // /embd/<id> is a dead player (404); "fixing" it to /embed/<id> opens an unrelated title
+    if (/\/embd\//.test(m[1])) continue;
     if (!list.includes(m[1])) list.push(m[1]);
   }
   return list;
@@ -40,6 +42,7 @@ export default {
   id: 'eneyida',
   name: 'Eneyida',
   site: SITE,
+  hosts: ["eneyida.tv", "hdvbua.pro"],
   types: ['movie', 'tv'],
 
   async find(meta, ctx) {

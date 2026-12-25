@@ -9,6 +9,7 @@ globs = ["**/*.txt"]
 fallthrough = true
 
 [vars]
-# uafix.net and ashdi.vip (used by UAni) block Cloudflare IPs: hide them on the Worker.
-# Run your own server (npm start / Docker) to get all sources.
-DISABLED_SOURCES = "uafix,uani"
+# uafix.net and ashdi.vip (UAni videos) block Cloudflare IPs. Their pages are fetched by the
+# viewer's device (TV / Android Lampa apps) and sent to the Worker for parsing ("device relay").
+RELAY_HOSTS = "uafix.net,ashdi.vip"
+DISABLED_SOURCES = ""

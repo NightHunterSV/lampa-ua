@@ -71,11 +71,9 @@
     var mode = Lampa.Storage.get('ua_online_proxy', 'auto');
     if (mode === 'on') return true;
     if (mode === 'off') return false;
-    try {
-      return !Lampa.Platform.is('android');
-    } catch (e) {
-      return true;
-    }
+    // TV apps and Android load video cross-origin without CORS checks; only desktop browsers need it
+    if (deviceState === true) return false;
+    return !isAndroid();
   }
   function videoUrl(u) {
     if (u && PROXY_HOSTS.test(u) && needProxy()) return api() + '/api/hls?u=' + encodeURIComponent(u);
@@ -131,6 +129,159 @@
     );
   }
 
+
+  // ---------- device relay ----------
+  // Some sites (uafix.net, ashdi.vip) block the plugin server's datacenter IPs. Lampa apps on
+  // TVs (Tizen/webOS) and Android can fetch any site themselves, from the viewer's home IP,
+  // so the server asks the device for those pages and parses them. Desktop browsers can't
+  // (CORS), so such sources are hidden there.
+  var deviceState = null; // null = unknown, true/false after the probe
+  var deviceWaiters = [];
+
+  function isAndroid() {
+    try {
+      return Lampa.Platform.is('android');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function xhrGet(url, ok, fail, timeout) {
+    try {
+      var x = new XMLHttpRequest();
+      x.open('GET', url, true);
+      x.timeout = timeout || 15000;
+      x.onload = function () {
+        if (x.status >= 200 && x.status < 400 && x.responseText) ok(x.responseText);
+        else fail(x.status || 'error');
+      };
+      x.onerror = function () {
+        fail('network');
+      };
+      x.ontimeout = function () {
+        fail('timeout');
+      };
+      x.send();
+    } catch (e) {
+      fail(String(e));
+    }
+  }
+
+  function deviceGet(url, ok, fail) {
+    if (isAndroid()) {
+      var net = new Lampa.Reguest();
+      net.timeout(15000);
+      net['native'](
+        url,
+        function (str) {
+          ok(typeof str === 'string' ? str : JSON.stringify(str));
+        },
+        function () {
+          fail('native');
+        },
+        false,
+        { dataType: 'text' }
+      );
+    } else xhrGet(url, ok, fail);
+  }
+
+  function detectDevice(cb) {
+    var mode = Lampa.Storage.get('ua_online_device', 'auto');
+    if (mode === 'on') return cb(true);
+    if (mode === 'off') return cb(false);
+    if (deviceState !== null) return cb(deviceState);
+    if (isAndroid()) {
+      deviceState = true;
+      return cb(true);
+    }
+    deviceWaiters.push(cb);
+    if (deviceWaiters.length > 1) return;
+    // a site without CORS headers: readable only if the app is allowed cross-origin requests
+    xhrGet(
+      'https://uafix.net/robots.txt',
+      function () {
+        finish(true);
+      },
+      function () {
+        finish(false);
+      },
+      6000
+    );
+    function finish(v) {
+      deviceState = v;
+      var w = deviceWaiters;
+      deviceWaiters = [];
+      for (var i = 0; i < w.length; i++) w[i](v);
+    }
+  }
+
+  function apiPost(path, params, body, ok, fail) {
+    try {
+      var x = new XMLHttpRequest();
+      x.open('POST', api() + path + '?' + qs(params), true);
+      x.timeout = 40000;
+      x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+      x.onload = function () {
+        try {
+          ok(JSON.parse(x.responseText));
+        } catch (e) {
+          fail('bad json');
+        }
+      };
+      x.onerror = function () {
+        fail('network');
+      };
+      x.ontimeout = function () {
+        fail('timeout');
+      };
+      x.send(JSON.stringify(body || {}));
+    } catch (e) {
+      fail(String(e));
+    }
+  }
+
+  // Calls the API; while it answers {need:[{url}]}, fetch those pages on the device and retry.
+  // pick(json) returns the object that may carry `need` (find: results[0], resolve: json).
+  function relayCall(path, params, pick, ok, fail) {
+    var pages = {};
+    var round = 0;
+    detectDevice(function (device) {
+      if (device) params.device = 1;
+      step();
+    });
+    function step() {
+      round++;
+      apiPost(
+        path,
+        params,
+        { pages: pages },
+        function (json) {
+          var r = pick(json) || {};
+          if (!r.need || !r.need.length) return ok(json);
+          if (round >= 8 || !params.device) return fail('relay');
+          var left = r.need.length;
+          var failed = false;
+          r.need.forEach(function (n) {
+            deviceGet(
+              n.url,
+              function (text) {
+                pages[n.url] = text;
+                if (--left === 0) step();
+              },
+              function () {
+                if (!failed) {
+                  failed = true;
+                  fail('device fetch failed: ' + n.url);
+                }
+              }
+            );
+          });
+        },
+        fail
+      );
+    }
+  }
+
   // ---------- component ----------
   function Component(object) {
     var self = this;
@@ -163,14 +314,17 @@
       network.silent(
         api() + '/api/sources',
         function (list) {
-          sourcesList = (list || []).filter(function (s) {
-            if (s.animeOnly && !meta.is_anime) return false;
-            return !s.types || s.types.indexOf(meta.type) >= 0;
+          detectDevice(function (device) {
+            sourcesList = (list || []).filter(function (s) {
+              if (s.animeOnly && !meta.is_anime) return false;
+              if (s.device && !device) return false;
+              return !s.types || s.types.indexOf(meta.type) >= 0;
+            });
+            if (!sourcesList.length) return empty('Немає джерел для цього типу контенту');
+            pending = sourcesList.length;
+            sourcesList.forEach(querySource);
+            draw();
           });
-          if (!sourcesList.length) return empty('Немає джерел для цього типу контенту');
-          pending = sourcesList.length;
-          sourcesList.forEach(querySource);
-          draw();
         },
         function () {
           empty('Сервер плагіна недоступний: ' + api());
@@ -179,8 +333,6 @@
     }
 
     function querySource(src) {
-      var net = new Lampa.Reguest();
-      net.timeout(30000);
       var p = {
         source: src.id,
         title: meta.title,
@@ -192,14 +344,18 @@
         is_anime: meta.is_anime,
         alt_titles: meta.alt_titles,
       };
-      net.silent(
-        api() + '/api/find?' + qs(p),
+      relayCall(
+        '/api/find',
+        p,
+        function (j) {
+          return j && j.results && j.results[0];
+        },
         function (j) {
           var r = j && j.results && j.results[0];
           done(src, r || { error: 'empty' });
         },
-        function () {
-          done(src, { error: 'network' });
+        function (err) {
+          done(src, { error: String(err) });
         }
       );
     }
@@ -400,10 +556,12 @@
     function resolve(s, cb) {
       if (s.file) return cb(true);
       if (!s.link) return cb(false);
-      var net = new Lampa.Reguest();
-      net.timeout(20000);
-      net.silent(
-        api() + '/api/resolve?' + qs({ source: state.source, link: s.link }),
+      relayCall(
+        '/api/resolve',
+        { source: state.source, link: s.link },
+        function (j) {
+          return j;
+        },
         function (j) {
           var list = (j && j.streams) || [];
           // a page may hold several voices; keep the one matching, else first
@@ -643,7 +801,20 @@
         values: { auto: 'Авто (крім Android)', on: 'Завжди', off: 'Ніколи' },
         default: 'auto',
       },
-      field: { name: 'Проксі для відео ashdi', description: 'Потрібен у браузері та на ТВ, де плеєр перевіряє CORS' },
+      field: { name: 'Проксі для відео ashdi', description: 'Потрібен лише у браузері на комп\'ютері' },
+    });
+    Lampa.SettingsApi.addParam({
+      component: 'ua_online',
+      param: {
+        name: 'ua_online_device',
+        type: 'select',
+        values: { auto: 'Авто', on: 'Так', off: 'Ні' },
+        default: 'auto',
+      },
+      field: {
+        name: 'Запити з пристрою',
+        description: 'UAFlix і UAni блокують сервер, тому їхні сторінки завантажує сам ТВ або Android',
+      },
     });
     Lampa.SettingsApi.addParam({
       component: 'ua_online',

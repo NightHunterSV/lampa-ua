@@ -8,7 +8,7 @@ import { sources as allSources } from './sources/index.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': '*',
 };
 
@@ -38,8 +38,8 @@ export function applicable(src, meta) {
   return !src.types || src.types.includes(meta.type);
 }
 
-export async function runSource(src, meta, { timeout = 12000, log } = {}) {
-  const ctx = createContext({ timeout: Math.min(timeout, 10000), log });
+export async function runSource(src, meta, { timeout = 12000, log, relay = null } = {}) {
+  const ctx = createContext({ timeout: Math.min(timeout, 10000), log, relay });
   const started = Date.now();
   let timer;
   try {
@@ -50,11 +50,35 @@ export async function runSource(src, meta, { timeout = 12000, log } = {}) {
       }),
     ]);
     clearTimeout(timer);
+    // a module may swallow a missing-page error: any recorded need means the answer is incomplete
+    if (relay && relay.need.length) return { source: src.id, name: src.name, ms: Date.now() - started, need: relay.need };
     return { source: src.id, name: src.name, ms: Date.now() - started, content: content || null };
   } catch (e) {
     clearTimeout(timer);
+    if (relay && relay.need.length) {
+      // parallel requests may all have been recorded before the first one failed: ask for all
+      return { source: src.id, name: src.name, ms: Date.now() - started, need: relay.need };
+    }
     return { source: src.id, name: src.name, ms: Date.now() - started, error: String(e.message || e), code: e.code };
   }
+}
+
+// RELAY_HOSTS="uafix.net,ashdi.vip": hosts that block this server; pages come from the device.
+function relayHosts(env) {
+  return String(env.RELAY_HOSTS || '').split(',').map((x) => x.trim()).filter(Boolean);
+}
+
+// Reads {pages:{url:html}} the device sent (POST body, JSON). Returns null when relay is off.
+async function readRelay(request, hosts, deviceOk) {
+  if (!hosts.length || !deviceOk) return null;
+  let pages = {};
+  if (request.method === 'POST') {
+    try {
+      const body = JSON.parse(await request.text());
+      if (body && body.pages && typeof body.pages === 'object') pages = body.pages;
+    } catch {}
+  }
+  return { hosts, pages, need: [] };
 }
 
 // HLS pass-through for video hosts whose segments only allow their own origin in CORS
@@ -121,7 +145,14 @@ export async function handleApi(request, env = {}) {
   if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
 
   if (url.pathname === '/api/sources') {
-    return json(sources.map(({ id, name, site, types, animeOnly }) => ({ id, name, site, types, animeOnly })));
+    const rh = relayHosts(env);
+    return json(
+      sources.map(({ id, name, site, types, animeOnly, hosts = [] }) => ({
+        id, name, site, types, animeOnly,
+        // true: works only when the device can fetch pages itself (TV / Android apps)
+        device: hosts.some((h) => rh.includes(h)),
+      })),
+    );
   }
 
   if (url.pathname === '/api/find') {
@@ -130,11 +161,16 @@ export async function handleApi(request, env = {}) {
     const only = url.searchParams.get('source');
     const list = sources.filter((s) => (only ? s.id === only : applicable(s, meta)));
     if (only && !list.length) return json({ error: 'unknown source' }, 404);
+    const relay = await readRelay(request, relayHosts(env), url.searchParams.get('device') === '1');
     const key = url.search;
-    const hit = cache.get(key);
+    const hit = !relay && cache.get(key);
     if (hit && Date.now() - hit.t < TTL) return json(hit.data, 200, { 'X-Cache': 'HIT' });
-    const results = await Promise.all(list.map((s) => runSource(s, meta)));
+    const results = await Promise.all(
+      list.map((s) => runSource(s, meta, { relay: relay && { ...relay, need: [] } })),
+    );
     const data = { meta, results };
+    // results built from device-fetched pages may carry links bound to that device's IP: no shared cache
+    if (relay) return json(data, 200, { 'Cache-Control': 'no-store' });
     if (results.some((r) => r.content)) cache.set(key, { t: Date.now(), data });
     if (cache.size > 500) cache.delete(cache.keys().next().value);
     return json(data, 200, { 'Cache-Control': 'public, max-age=900' });
@@ -144,10 +180,13 @@ export async function handleApi(request, env = {}) {
     const src = sources.find((s) => s.id === url.searchParams.get('source'));
     const link = url.searchParams.get('link');
     if (!src || !src.resolve || !link) return json({ error: 'bad request' }, 400);
+    const relay = await readRelay(request, relayHosts(env), url.searchParams.get('device') === '1');
     try {
-      const streams = await src.resolve(link, createContext({ timeout: 10000 }));
-      return json({ streams }, 200, { 'Cache-Control': 'public, max-age=1800' });
+      const streams = await src.resolve(link, createContext({ timeout: 10000, relay }));
+      if (relay && relay.need.length) return json({ need: relay.need }, 200, { 'Cache-Control': 'no-store' });
+      return json({ streams }, 200, { 'Cache-Control': relay ? 'no-store' : 'public, max-age=1800' });
     } catch (e) {
+      if (relay && relay.need.length) return json({ need: relay.need }, 200, { 'Cache-Control': 'no-store' });
       return json({ error: String(e.message || e), code: e.code }, 502);
     }
   }
