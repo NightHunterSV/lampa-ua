@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.1.0';
+  var VERSION = '0.2.0';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -283,22 +283,92 @@
   }
 
   // ---------- component ----------
+  // Layout: Lampa.Explorer (card info on the left, files on the right) when available,
+  // native-looking filter buttons on top, episodes as a 4-column grid of cards with
+  // TMDB stills. Falls back to a single column on old Lampa builds without Explorer.
+  var CHOICE_KEY = 'ua_online_choice';
+
+  function loadChoice(id) {
+    var all = Lampa.Storage.get(CHOICE_KEY, '{}') || {};
+    if (typeof all === 'string') {
+      try {
+        all = JSON.parse(all);
+      } catch (e) {
+        all = {};
+      }
+    }
+    return all[id] || {};
+  }
+
+  function saveChoice(id, choice) {
+    if (!id) return;
+    var all = Lampa.Storage.get(CHOICE_KEY, '{}') || {};
+    if (typeof all === 'string') {
+      try {
+        all = JSON.parse(all);
+      } catch (e) {
+        all = {};
+      }
+    }
+    all[id] = choice;
+    // keep the map small
+    var keys = Object.keys(all);
+    if (keys.length > 300) delete all[keys[0]];
+    Lampa.Storage.set(CHOICE_KEY, all);
+  }
+
+  function tmdbImg(path, size) {
+    if (!path) return '';
+    var p = 't/p/' + (size || 'w300') + path;
+    try {
+      return Lampa.TMDB.image(p);
+    } catch (e) {
+      return 'https://image.tmdb.org/' + p;
+    }
+  }
+
+  function fmtMinutes(min) {
+    if (!min) return '';
+    var h = Math.floor(min / 60);
+    var m = min % 60;
+    return h ? h + ' год ' + (m ? m + ' хв' : '') : m + ' хв';
+  }
+
   function Component(object) {
     var self = this;
     var network = new Lampa.Reguest();
     var scroll = new Lampa.Scroll({ mask: true, over: true });
-    var html = $('<div class="ua-online"><div class="ua-online__head"></div><div class="ua-online__body"></div></div>');
-    var head = html.find('.ua-online__head');
     var movie = object.movie || {};
+    var explorer = null;
+    var html;
+    var head = $('<div class="ua-online__head"></div>');
+    var grid = $('<div class="ua-online__grid"></div>');
     var meta = null;
     var sourcesList = [];
     var results = {}; // id -> result
     var pending = 0;
+    var saved = loadChoice(movie.id);
     var state = { source: null, season: null, voice: null };
+    var touched = false; // the viewer picked something by hand: don't switch under them
+    var episodesInfo = {}; // season -> {episode: tmdb episode}
+    var cards = []; // rendered episode cards, for lazy images
     var last = null;
     var destroyed = false;
 
-    html.find('.ua-online__body').append(scroll.render());
+    if (Lampa.Explorer) {
+      explorer = new Lampa.Explorer(object);
+      explorer.appendHead(head);
+      explorer.appendFiles(scroll.render());
+      html = explorer.render();
+      html.addClass('ua-online ua-online--explorer');
+      scroll.minus(html.find('.explorer__files-head'));
+    } else {
+      html = $('<div class="ua-online ua-online--plain"></div>');
+      html.append(head).append(scroll.render());
+      scroll.minus(head);
+    }
+    scroll.body().addClass('ua-online__scroll');
+    scroll.append(grid);
 
     this.create = function () {
       this.activity.loader(true);
@@ -360,25 +430,51 @@
       );
     }
 
+    function hasContent(id) {
+      var r = results[id];
+      return !!(r && r.content && r.content.streams && r.content.streams.length);
+    }
+
+    function savedSourcePending() {
+      if (!saved.source) return false;
+      for (var i = 0; i < sourcesList.length; i++) if (sourcesList[i].id === saved.source) return !results[saved.source];
+      return false;
+    }
+
     function done(src, r) {
       if (destroyed) return;
       pending--;
       results[src.id] = r;
-      if (state.source) {
-        // list is already shown: don't steal focus, only refresh the header
-        drawHead();
-        return;
+      if (!state.source || (!touched && src.id === saved.source && state.source !== src.id && hasContent(src.id))) {
+        // wait a little for the source the viewer used last time
+        if (savedSourcePending()) return drawHead();
+        var pick = hasContent(saved.source) ? saved.source : null;
+        if (!pick) {
+          for (var i = 0; i < sourcesList.length; i++) {
+            if (hasContent(sourcesList[i].id)) {
+              pick = sourcesList[i].id;
+              break;
+            }
+          }
+        }
+        if (pick && pick !== state.source) {
+          state.source = pick;
+          resetFilters(true);
+          return draw();
+        }
+        if (!state.source) return draw();
       }
-      if (r.content && r.content.streams && r.content.streams.length) {
-        state.source = src.id;
-        resetFilters();
-      }
-      draw();
+      // list is already shown: don't steal focus, only refresh the header
+      drawHead();
     }
 
     function current() {
       var r = state.source && results[state.source];
       return r && r.content ? r.content : null;
+    }
+
+    function voiceOf(s) {
+      return s.voice || 'Українська';
     }
 
     function streamsOf(content) {
@@ -413,37 +509,66 @@
           .filter(function (s) {
             return !season || s.season === season;
           })
-          .map(function (s) {
-            return s.voice || 'Українська';
-          })
+          .map(voiceOf)
       );
     }
 
-    function resetFilters() {
+    function resetFilters(useSaved) {
       var c = current();
       var seasons = seasonsOf(c);
+      var sameSource = useSaved && saved.source === state.source;
       state.season = seasons.length ? seasons[0] : null;
+      if (sameSource && seasons.indexOf(saved.season) >= 0) state.season = saved.season;
       var voices = voicesOf(c, state.season);
       state.voice = voices.length ? voices[0] : null;
+      if (useSaved && saved.voice && voices.indexOf(saved.voice) >= 0) state.voice = saved.voice;
+    }
+
+    function remember() {
+      saved = { source: state.source, season: state.season, voice: state.voice };
+      saveChoice(movie.id, saved);
     }
 
     function visible() {
       var c = current();
       return streamsOf(c).filter(function (s) {
         if (state.season && s.season !== state.season) return false;
-        if (state.voice && (s.voice || 'Українська') !== state.voice) return false;
+        if (state.voice && voiceOf(s) !== state.voice) return false;
         return true;
       });
+    }
+
+    // TMDB episode names / stills / runtime for the season (Ukrainian where available)
+    function loadSeasonInfo(season, cb) {
+      if (!season || meta.type !== 'tv' || !movie.id || episodesInfo[season]) return cb();
+      if (movie.source && movie.source !== 'tmdb' && movie.source !== 'cub') return cb();
+      var net = new Lampa.Reguest();
+      net.timeout(7000);
+      net.silent(
+        Lampa.TMDB.api('tv/' + movie.id + '/season/' + season + '?api_key=' + Lampa.TMDB.key() + '&language=uk'),
+        function (j) {
+          var map = {};
+          ((j && j.episodes) || []).forEach(function (e) {
+            map[e.episode_number] = e;
+          });
+          episodesInfo[season] = map;
+          cb();
+        },
+        function () {
+          episodesInfo[season] = {};
+          cb();
+        }
+      );
     }
 
     // ----- rendering -----
     function button(label, value, onEnter) {
       var b = $(
-        '<div class="ua-online__btn selector"><span class="ua-online__btn-label">' +
+        '<div class="simple-button simple-button--filter selector ua-online__btn"><span>' +
           esc(label) +
-          '</span><span class="ua-online__btn-value">' +
+          '</span><div>' +
           esc(value) +
-          '</span></div>'
+          '</div></div>'
       );
       b.on('hover:enter', onEnter);
       b.on('hover:focus', function () {
@@ -452,13 +577,17 @@
       return b;
     }
 
+    function focusArea() {
+      return explorer ? html.find('.explorer__files') : html;
+    }
+
     function drawHead() {
       if (destroyed) return;
       var focusedIdx = head.children().index(head.find('.focus'));
       head.empty();
       var c = current();
       var found = sourcesList.filter(function (s) {
-        return results[s.id] && results[s.id].content;
+        return hasContent(s.id);
       }).length;
       var srcLabel = state.source ? results[state.source].name : pending ? 'Пошук…' : '—';
       if (found > 1 || pending) srcLabel += ' (' + found + (pending ? '+…' : '') + ')';
@@ -471,47 +600,62 @@
       if (active && active.activity === self.activity && Lampa.Controller.enabled().name === 'content') {
         if (focusedIdx >= 0) last = head.children().eq(focusedIdx)[0];
         else if (last && !document.body.contains(last)) last = null;
-        Lampa.Controller.collectionSet(html);
-        Lampa.Controller.collectionFocus(last || false, html);
+        Lampa.Controller.collectionSet(focusArea());
+        Lampa.Controller.collectionFocus(last || false, focusArea());
       }
+    }
+
+    function message(text) {
+      grid.append($('<div class="ua-online__empty">' + esc(text) + '</div>'));
     }
 
     function draw() {
       if (destroyed) return;
+      var c = current();
+      if (c && state.season && !episodesInfo[state.season] && meta.type === 'tv') {
+        self.activity.loader(true);
+        return loadSeasonInfo(state.season, draw);
+      }
       self.activity.loader(false);
       last = null;
-      scroll.clear();
+      cards = [];
+      grid.empty();
+      scroll.reset();
       drawHead();
-      var c = current();
 
       if (!c) {
         var found = sourcesList.filter(function (s) {
-          return results[s.id] && results[s.id].content;
+          return hasContent(s.id);
         }).length;
-        var msg = pending
-          ? 'Шукаємо в ' + pending + ' джерелах…'
-          : found
-            ? 'Оберіть джерело'
-            : 'Нічого не знайдено українською. Перевірте джерела нижче.';
-        scroll.append($('<div class="ua-online__empty">' + esc(msg) + '</div>'));
+        message(
+          pending
+            ? 'Шукаємо в ' + pending + ' джерелах…'
+            : found
+              ? 'Оберіть джерело'
+              : 'Нічого не знайдено українською. Перевірте джерела нижче.'
+        );
         if (!pending) appendStatus();
       } else {
         var items = visible();
+        var resume = resumeIndex(items);
         items.forEach(function (s, i) {
-          var el = item(s, i, items);
-          if (i === 0) last = el[0];
-          scroll.append(el);
+          var el = card(s, i, items);
+          cards.push({ el: el, s: s, loaded: false });
+          if (i === resume) last = el[0];
+          grid.append(el);
         });
-        if (!items.length) scroll.append($('<div class="ua-online__empty">Порожньо</div>'));
+        if (!items.length) message('Порожньо');
+        loadImagesAround(resume < 0 ? 0 : resume);
       }
       if (Lampa.Activity.active() && Lampa.Activity.active().activity === self.activity) self.start();
+      if (last) scroll.update($(last), true);
     }
 
     function appendStatus() {
       sourcesList.forEach(function (s) {
         var r = results[s.id] || {};
         var st = r.content ? 'знайдено' : r.code === 'BLOCKED' ? 'сайт блокує сервер' : r.error ? 'помилка' : 'не знайдено';
-        scroll.append($('<div class="ua-online__status">' + esc(s.name) + ': ' + esc(st) + '</div>'));
+        grid.append($('<div class="ua-online__status">' + esc(s.name) + ': ' + esc(st) + '</div>'));
       });
     }
 
@@ -520,37 +664,103 @@
       return Lampa.Utils.hash(s.season ? [s.season, s.season > 10 ? ':' : '', s.episode, orig].join('') : orig);
     }
 
-    function item(s, index, list) {
-      var title = s.season ? (s.episode ? s.episode + '. ' : '') + (s.title && !/^(серія\s*\d+|\d+\s*серія|епізод\s*\d+|episode\s*\d+|\d+)$/i.test(s.title.trim()) ? s.title : 'Серія ' + (s.episode || index + 1)) : meta.title;
+    function viewOf(s) {
+      if (!s._view) {
+        try {
+          s._view = Lampa.Timeline.view(hashFor(s));
+        } catch (e) {
+          s._view = { percent: 0, time: 0, duration: 0 };
+        }
+      }
+      return s._view;
+    }
+
+    // focus the episode to continue: the last one started, or the next after it if finished
+    function resumeIndex(items) {
+      var lastStarted = -1;
+      for (var i = 0; i < items.length; i++) if (viewOf(items[i]).percent > 0) lastStarted = i;
+      if (lastStarted < 0) return 0;
+      if (viewOf(items[lastStarted]).percent >= 90 && lastStarted + 1 < items.length) return lastStarted + 1;
+      return lastStarted;
+    }
+
+    var GENERIC_TITLE = /^(серія\s*\d+|\d+\s*серія|епізод\s*\d+|episode\s*\d+|\d+)$/i;
+
+    function card(s, index, list) {
+      var ep = s.season && episodesInfo[s.season] ? episodesInfo[s.season][s.episode] : null;
+      var num = s.season ? s.episode || index + 1 : '';
+      var name;
+      if (s.season) {
+        if (ep && ep.name && !/^(епізод|episode|серія)\s*\d+$/i.test(ep.name)) name = ep.name;
+        else if (s.title && !GENERIC_TITLE.test(s.title.trim())) name = s.title;
+        else name = 'Серія ' + num;
+      } else name = voiceOf(s);
       var info = [];
-      info.push(s.voice || 'Українська');
-      if (s.quality) info.push(Object.keys(s.quality).join(' / '));
+      if (s.season) {
+        if (ep && ep.runtime) info.push(fmtMinutes(ep.runtime));
+        else if (ep && ep.air_date) info.push(ep.air_date.split('-').reverse().join('.'));
+      } else if (movie.runtime) info.push(fmtMinutes(movie.runtime));
+      if (s.quality) info.push(Object.keys(s.quality)[0]);
       if (s.subtitles && s.subtitles.length) info.push('субтитри');
+      var view = viewOf(s);
       var el = $(
-        '<div class="ua-online__item selector">' +
-          '<div class="ua-online__item-title">' +
-          esc(title) +
+        '<div class="ua-ep selector">' +
+          '<div class="ua-ep__img">' +
+          '<img alt="">' +
+          (num ? '<div class="ua-ep__num">' + esc(num) + '</div>' : '') +
+          (view.percent >= 90 ? '<div class="ua-ep__viewed">✓</div>' : '') +
+          '<div class="ua-ep__timeline"></div>' +
           '</div>' +
-          '<div class="ua-online__item-info">' +
+          '<div class="ua-ep__title">' +
+          esc((num ? num + '. ' : '') + name) +
+          '</div>' +
+          '<div class="ua-ep__info">' +
           esc(info.join(' · ')) +
           '</div>' +
-          '<div class="ua-online__item-timeline"></div>' +
           '</div>'
       );
-      var view = null;
-      try {
-        view = Lampa.Timeline.view(hashFor(s));
-        el.find('.ua-online__item-timeline').append(Lampa.Timeline.render(view));
-      } catch (e) {}
-      s._view = view;
+      if (view.percent > 0 && view.percent < 90) {
+        try {
+          el.find('.ua-ep__timeline').append(Lampa.Timeline.render(view));
+        } catch (e) {}
+      }
       el.on('hover:focus', function () {
         last = el[0];
         scroll.update(el, true);
+        loadImagesAround(index);
       });
       el.on('hover:enter', function () {
         play(s, list);
       });
       return el;
+    }
+
+    function imageFor(s) {
+      var ep = s.season && episodesInfo[s.season] ? episodesInfo[s.season][s.episode] : null;
+      if (ep && ep.still_path) return tmdbImg(ep.still_path, 'w300');
+      if (movie.backdrop_path) return tmdbImg(movie.backdrop_path, 'w300');
+      return '';
+    }
+
+    // load stills only near the focused card: a season can have hundreds of episodes
+    function loadImagesAround(index) {
+      var from = Math.max(0, index - 8);
+      var to = Math.min(cards.length, index + 16);
+      for (var i = from; i < to; i++) {
+        var c = cards[i];
+        if (c.loaded) continue;
+        c.loaded = true;
+        var src = imageFor(c.s);
+        if (!src) continue;
+        (function (wrap) {
+          var img = wrap.find('img')[0];
+          img.onload = function () {
+            wrap.find('.ua-ep__img').addClass('ua-ep__img--loaded');
+          };
+          img.onerror = function () {};
+          img.src = src;
+        })(c.el);
+      }
     }
 
     function resolve(s, cb) {
@@ -584,7 +794,7 @@
 
     function toPlayer(s) {
       var title = meta.title + (s.season ? ' / S' + s.season + 'E' + s.episode : '') + (s.voice ? ' · ' + s.voice : '');
-      var data = { title: title, url: videoUrl(s.file), timeline: s._view || undefined, card: movie };
+      var data = { title: title, url: videoUrl(s.file), timeline: viewOf(s), card: movie };
       if (s.quality) {
         data.quality = {};
         for (var q in s.quality) data.quality[q] = videoUrl(s.quality[q]);
@@ -594,6 +804,7 @@
     }
 
     function play(s, list) {
+      remember();
       Lampa.Loading.start(function () {
         Lampa.Loading.stop();
       });
@@ -610,7 +821,7 @@
         Lampa.Player.play(data);
         if (playlist.length > 1) Lampa.Player.playlist(playlist);
         else Lampa.Player.playlist([data]);
-        if (s._view) Lampa.Timeline.update(s._view);
+        Lampa.Timeline.update(viewOf(s));
         // resolve the remaining episodes of the season in the background for next/prev
         if (s.season) backgroundResolve(list);
       });
@@ -665,12 +876,14 @@
         var r = results[s.id];
         var n = r && r.content && r.content.streams ? r.content.streams.length : 0;
         var sub = !r ? 'шукаємо…' : r.content ? (meta.type === 'tv' ? n + ' епізодів' : n + ' варіантів') : r.code === 'BLOCKED' ? 'сайт блокує сервер' : r.error ? 'помилка' : 'не знайдено';
-        return { title: s.name, subtitle: sub, selected: state.source === s.id, id: s.id, ghost: !(r && r.content) };
+        return { title: s.name, subtitle: sub, selected: state.source === s.id, id: s.id, ghost: !hasContent(s.id) };
       });
       select('Джерело', items, function (a) {
-        if (!(results[a.id] && results[a.id].content)) return;
+        if (!hasContent(a.id)) return;
+        touched = true;
         state.source = a.id;
-        resetFilters();
+        resetFilters(true);
+        remember();
         draw();
       });
     }
@@ -682,9 +895,11 @@
           return { title: 'Сезон ' + n, selected: n === state.season, n: n };
         }),
         function (a) {
+          touched = true;
           state.season = a.n;
           var voices = voicesOf(current(), state.season);
           if (voices.indexOf(state.voice) < 0) state.voice = voices[0];
+          remember();
           draw();
         }
       );
@@ -697,7 +912,9 @@
           return { title: v, selected: v === state.voice, v: v };
         }),
         function (a) {
+          touched = true;
           state.voice = a.v;
+          remember();
           draw();
         }
       );
@@ -705,8 +922,8 @@
 
     function empty(msg) {
       self.activity.loader(false);
-      scroll.clear();
-      scroll.append($('<div class="ua-online__empty">' + esc(msg) + '</div>'));
+      grid.empty();
+      message(msg);
       self.start();
     }
 
@@ -716,8 +933,8 @@
       Lampa.Background.immediately(Lampa.Utils.cardImgBackground(movie));
       Lampa.Controller.add('content', {
         toggle: function () {
-          Lampa.Controller.collectionSet(html);
-          Lampa.Controller.collectionFocus(last || false, html);
+          Lampa.Controller.collectionSet(focusArea());
+          Lampa.Controller.collectionFocus(last || false, focusArea());
         },
         up: function () {
           if (Navigator.canmove('up')) Navigator.move('up');
@@ -728,6 +945,7 @@
         },
         left: function () {
           if (Navigator.canmove('left')) Navigator.move('left');
+          else if (explorer) explorer.toggle();
           else Lampa.Controller.toggle('menu');
         },
         right: function () {
@@ -749,6 +967,7 @@
       destroyed = true;
       network.clear();
       scroll.destroy();
+      if (explorer) explorer.destroy();
       html.remove();
     };
   }
@@ -825,18 +1044,28 @@
 
   function addStyles() {
     var css =
-      '.ua-online{padding:1.5em 1.5em 0}' +
-      '.ua-online__head{display:flex;flex-wrap:wrap;gap:.6em;margin-bottom:1em}' +
-      '.ua-online__btn{background:rgba(255,255,255,.08);border-radius:.4em;padding:.55em .9em;font-size:1.1em}' +
-      '.ua-online__btn.focus{background:#fff;color:#000}' +
-      '.ua-online__btn-label{opacity:.6;margin-right:.5em}' +
-      '.ua-online__item{background:rgba(255,255,255,.06);border-radius:.5em;padding:.9em 1.1em;margin-bottom:.6em}' +
-      '.ua-online__item.focus{background:#fff;color:#000}' +
-      '.ua-online__item-title{font-size:1.3em;font-weight:600}' +
-      '.ua-online__item-info{opacity:.65;margin-top:.25em}' +
-      '.ua-online__item-timeline{margin-top:.4em}' +
-      '.ua-online__empty{padding:2em 0;opacity:.7;font-size:1.2em}' +
-      '.ua-online__status{opacity:.5;padding:.2em 0}' +
+      '.ua-online--plain{padding:1.5em 1.5em 0}' +
+      '.ua-online__head{display:flex;flex-wrap:wrap}' +
+      '.ua-online--plain .ua-online__head{margin-bottom:1em}' +
+      '.ua-online__btn{margin-right:.6em;margin-bottom:.4em}' +
+      '.ua-online__btn>div{max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+      '.ua-online__grid{display:flex;flex-wrap:wrap;margin:0 -.5em;padding:.5em 0 2em}' +
+      '.ua-online--explorer .ua-online__grid{margin-right:1em}' +
+      '.ua-ep{width:25%;padding:.5em;box-sizing:border-box;margin-bottom:.6em}' +
+      '.ua-ep__img{position:relative;padding-bottom:56.25%;border-radius:.6em;overflow:hidden;background:rgba(255,255,255,.08)}' +
+      '.ua-ep__img>img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s}' +
+      '.ua-ep__img--loaded>img{opacity:1}' +
+      '.ua-ep__num{position:absolute;left:.4em;top:.15em;font-size:1.8em;font-weight:700;text-shadow:0 1px 6px rgba(0,0,0,.9)}' +
+      '.ua-ep__img--loaded .ua-ep__num{font-size:1.3em}' +
+      '.ua-ep__viewed{position:absolute;right:.5em;top:.5em;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:50%;background:rgba(0,0,0,.65);color:#ffd700;font-weight:700}' +
+      '.ua-ep__timeline{position:absolute;left:.5em;right:.5em;bottom:.4em}' +
+      '.ua-ep__timeline .time-line{margin:0}' +
+      '.ua-ep__title{margin-top:.5em;font-size:1.1em;font-weight:600;line-height:1.25;max-height:2.5em;overflow:hidden}' +
+      '.ua-ep__info{opacity:.6;font-size:.9em;margin-top:.2em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.ua-ep.focus .ua-ep__img{box-shadow:0 0 0 .25em #fff}' +
+      '.ua-ep.focus .ua-ep__title{color:#fff}' +
+      '.ua-online__empty{width:100%;padding:2em .5em;opacity:.7;font-size:1.2em}' +
+      '.ua-online__status{width:100%;opacity:.5;padding:.2em .5em}' +
       '.ua-online--button svg{width:1.6em;height:1.6em}';
     $('<style id="ua-online-style">' + css + '</style>').appendTo('head');
   }
