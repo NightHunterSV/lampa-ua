@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.3.1';
+  var VERSION = '0.4.0';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -616,7 +616,9 @@
         return hasContent(s.id);
       }).length;
       var srcLabel = state.source ? results[state.source].name : pending ? 'Пошук…' : '—';
-      if (found > 1 || pending) srcLabel += ' (' + found + (pending ? '+…' : '') + ')';
+      // "UAFlix · ще 4": how many other sources have this title too
+      if (pending) srcLabel += ' · шукаємо…';
+      else if (found > 1 && state.source) srcLabel += ' · ще ' + (found - 1);
       head.append(button('Джерело', srcLabel, chooseSource));
       var seasons = seasonsOf(c);
       if (seasons.length) head.append(button('Сезон', state.season, chooseSeason));
@@ -978,6 +980,12 @@
     }
 
     function chooseSource() {
+      select('Джерело', sourceItems(), function (a) {
+        pickSource(a.id);
+      });
+    }
+
+    function sourceItems() {
       var items = sourcesList.map(function (s) {
         var r = results[s.id];
         var n = r && r.content && r.content.streams ? r.content.streams.length : 0;
@@ -988,13 +996,63 @@
       items.sort(function (a, b) {
         return a.rank - b.rank || b.n - a.n || a.order - b.order;
       });
-      select('Джерело', items, function (a) {
-        if (!hasContent(a.id)) return;
-        touched = true;
-        state.source = a.id;
-        resetFilters(true);
-        remember();
-        draw();
+      return items;
+    }
+
+    function pickSource(id) {
+      if (!hasContent(id) || id === state.source) return;
+      touched = true;
+      state.source = id;
+      resetFilters(true);
+      remember();
+      draw();
+    }
+
+    function pickSeason(n) {
+      touched = true;
+      state.season = n;
+      var voices = voicesOf(current(), state.season);
+      if (voices.indexOf(state.voice) < 0) state.voice = voices[0];
+      remember();
+      draw();
+    }
+
+    function pickVoice(v) {
+      touched = true;
+      state.voice = v;
+      remember();
+      draw();
+    }
+
+    // every filter in one side panel: voice and season first (changed most often), source last
+    function openDrawer() {
+      var c = current();
+      var items = [];
+      var seasons = seasonsOf(c);
+      if (seasons.length) {
+        var voices = voicesOf(c, state.season);
+        if (voices.length > 1) {
+          items.push({ title: 'Озвучка', separator: true });
+          voices.forEach(function (v) {
+            items.push({ title: v, selected: v === state.voice, kind: 'voice', v: v });
+          });
+        }
+        if (seasons.length > 1) {
+          items.push({ title: 'Сезон', separator: true });
+          seasons.forEach(function (n) {
+            items.push({ title: 'Сезон ' + n, selected: n === state.season, kind: 'season', n: n });
+          });
+        }
+      }
+      items.push({ title: 'Джерело', separator: true });
+      sourceItems().forEach(function (it) {
+        it.kind = 'source';
+        items.push(it);
+      });
+      select('Фільтри', items, function (a) {
+        if (a.kind === 'voice') pickVoice(a.v);
+        else if (a.kind === 'season') pickSeason(a.n);
+        else if (a.kind === 'source') pickSource(a.id);
       });
     }
 
@@ -1005,12 +1063,7 @@
           return { title: 'Сезон ' + n, selected: n === state.season, n: n };
         }),
         function (a) {
-          touched = true;
-          state.season = a.n;
-          var voices = voicesOf(current(), state.season);
-          if (voices.indexOf(state.voice) < 0) state.voice = voices[0];
-          remember();
-          draw();
+          pickSeason(a.n);
         }
       );
     }
@@ -1022,10 +1075,7 @@
           return { title: v, selected: v === state.voice, v: v };
         }),
         function (a) {
-          touched = true;
-          state.voice = a.v;
-          remember();
-          draw();
+          pickVoice(a.v);
         }
       );
     }
@@ -1096,7 +1146,9 @@
           else Lampa.Controller.toggle('menu');
         },
         right: function () {
-          Navigator.move('right');
+          if (Navigator.canmove('right')) Navigator.move('right');
+          // past the last card of a row (or a movie row): all filters in a side panel
+          else if (current()) openDrawer();
         },
         back: this.back,
       });
@@ -1188,7 +1240,7 @@
     Lampa.SettingsApi.addParam({
       component: 'ua_online',
       param: { name: 'ua_online_about', type: 'static' },
-      field: { name: 'Версія ' + VERSION, description: 'UAFlix, Eneyida, UASerials, UAni, AniHub та інші' },
+      field: { name: 'Версія ' + VERSION, description: 'UAFlix, Eneyida, UASerials, KinoStrain, UAFilm, KinoUkr, UAni та інші' },
     });
   }
 

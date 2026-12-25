@@ -33,6 +33,7 @@ export function pageInfo(html) {
   const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1];
   let title = h1 ? stripTags(h1) : '';
   title = title.replace(/\s*(дивитись|дивитися|онлайн|смотреть)[\s\S]*$/i, '').trim();
+  title = title.replace(/\s*\((?:19|20)\d\d\)\s*$/, '');
   const og = (html.match(/<meta property="og:title" content="([^"]+)"/i) || [])[1];
   if (!title && og) title = decodeEntities(og).split(/\s*[|»(]/)[0].trim();
   let orig =
@@ -65,7 +66,9 @@ const PLAYER_HOSTS = /ashdi\.vip|hdvbua\.pro|zetvideo\.net/;
 
 export function playerIframes(html) {
   const list = [];
-  for (const m of html.matchAll(/<iframe[^>]+?(?:data-src|src)=["']((?:https?:)?\/\/[^"']+)["']/gi)) {
+  // <iframe src>, or a custom player block with data-player-url / data-player-backup-url
+  const re = /(?:<iframe[^>]+?(?:data-src|src)|data-player-(?:backup-)?url)=["']((?:https?:)?\/\/[^"']+)["']/gi;
+  for (const m of html.matchAll(re)) {
     const u = m[1].startsWith('//') ? 'https:' + m[1] : m[1];
     if (!PLAYER_HOSTS.test(u) || /[?&]tr=1/.test(u) || /\/embd\//.test(u)) continue;
     if (!list.includes(u)) list.push(u);
@@ -104,7 +107,8 @@ export function dleSource(cfg) {
           pages.push({ ...info, url: u, html });
         }
         const ranked = pages
-          .map((p) => ({ p, b: pickBest([p], meta, { minScore: 0.8 }) }))
+          // series pages often show the year of the latest season
+          .map((p) => ({ p, b: pickBest([meta.type === 'tv' && p.year > meta.year ? { ...p, year: undefined } : p], meta, { minScore: 0.8 }) }))
           .filter((x) => x.b)
           .sort((a, b) => b.b.score - a.b.score);
         for (const { p } of ranked) {

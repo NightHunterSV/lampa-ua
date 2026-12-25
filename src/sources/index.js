@@ -10,5 +10,7 @@ import animeon from './animeon.js';
 import bambooua from './bambooua.js';
 import collaps from './collaps.js';
 import kinostrain from './kinostrain.js';
+import uafilm from './uafilm.js';
+import kinoukr from './kinoukr.js';
 
-export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, kinotron, uani, animeon, animeua, bambooua, collaps];
+export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, kinoukr, kinotron, uani, animeon, animeua, bambooua, collaps];
