@@ -4,7 +4,7 @@
 //   GET /api/find?title=...               -> all sources at once
 
 import { createContext } from './core/http.js';
-import { sources } from './sources/index.js';
+import { sources as allSources } from './sources/index.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -113,7 +113,10 @@ async function proxyHls(request, url) {
 const cache = new Map(); // per-isolate memory cache
 const TTL = 30 * 60 * 1000;
 
-export async function handleApi(request) {
+export async function handleApi(request, env = {}) {
+  // DISABLED_SOURCES="uafix,uani": sources that can't work from this host (e.g. Cloudflare IPs blocked)
+  const off = String(env.DISABLED_SOURCES || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const sources = allSources.filter((s) => !off.includes(s.id));
   const url = new URL(request.url);
   if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
 

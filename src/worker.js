@@ -10,10 +10,10 @@ const LANDING = (origin) => `<!doctype html><meta charset="utf-8"><title>UA Он
 <p><code>${origin}/ua.js</code></p>`;
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
-      const r = await handleApi(request);
+      const r = await handleApi(request, env);
       if (r) return r;
     }
     if (url.pathname === '/ua.js') {

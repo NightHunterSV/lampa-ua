@@ -48,15 +48,32 @@ uafix.net, eneyida.tv, uaserials, uani.fun, anihub …
   звичайним запитам). Сезони, названі за арками (наприклад, «Клинок, що знищує демонів»), можуть мати тільки 1-й сезон.
 * uaserials.**com** шифрує плеєр. Використовується офіційне дзеркало uaserials.**my**, де шифрування немає.
 
+## Два варіанти сервера
+
+| | Cloudflare Worker (публічне посилання) | Власний сервер (`npm start` / Docker) |
+|---|---|---|
+| Eneyida, UASerials, UASerial | ✅ | ✅ |
+| UAFlix | ❌ блокує IP Cloudflare | ✅ |
+| UAni (аніме, відео ashdi) | ❌ ashdi блокує IP Cloudflare | ✅ |
+
+На Worker ці два джерела вимкнено змінною `DISABLED_SOURCES` у `wrangler.toml`, щоб у списку не було непрацюючих пунктів.
+Власний сервер (домашній ПК, NAS, VPS):
+
+```bash
+docker build -t lampa-ua . && docker run -d -p 8787:8787 --restart unless-stopped lampa-ua
+# плагін: http://<ip-сервера>:8787/ua.js
+# або вже встановленому плагіну: Налаштування → UA Онлайн → «Адреса сервера» = http://<ip>:8787
+```
+
 ## Встановлення в Lampa (для друзів)
 
 Lampa → **Налаштування → Розширення → Додати плагін** → вставити адресу:
 
 ```
-https://<ваш-нік>.github.io/lampa-ua/ua.js
+https://nighthuntersv.github.io/lampa-ua/ua.js
 ```
 
-(або напряму з Worker: `https://lampa-ua.<ваш-субдомен>.workers.dev/ua.js`)
+(або напряму з Worker: `https://lampa-ua.lampa-ua.workers.dev/ua.js`)
 
 Адресу сервера можна змінити в Lampa: Налаштування → UA Онлайн → «Адреса сервера».
 
