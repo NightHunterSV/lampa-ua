@@ -147,12 +147,10 @@ export async function handleApi(request, env = {}) {
   if (url.pathname === '/api/sources') {
     const rh = relayHosts(env);
     return json(
-      sources.map(({ id, name, site, types, animeOnly, hosts = [], cors }) => ({
+      sources.map(({ id, name, site, types, animeOnly, hosts = [] }) => ({
         id, name, site, types, animeOnly,
         // true: works only when the device can fetch pages itself (TV / Android apps)
-        device: !cors && hosts.some((h) => rh.includes(h)),
-        // relay hosts that any browser can read (CORS): the plugin always relays them
-        cors: !!cors,
+        device: hosts.some((h) => rh.includes(h)),
       })),
     );
   }

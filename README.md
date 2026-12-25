@@ -59,8 +59,7 @@ uafix.net, eneyida.tv, uaserials, uani.fun, anihub …
 | | Lampa на ТВ (Tizen, webOS) та Android | Браузер на комп'ютері |
 |---|---|---|
 | Eneyida, UASerials, UASerial | ✅ | ✅ |
-| Collaps | ✅ через «запити з пристрою» | ✅ (сайт дозволяє CORS) |
-| UAFlix, KinoStrain, KinoTron, BambooUA, аніме-джерела | ✅ через «запити з пристрою» | ❌ приховані |
+| UAFlix, KinoStrain, KinoTron, BambooUA, Collaps, аніме-джерела | ✅ через «запити з пристрою» | ❌ приховані |
 
 **Запити з пристрою.** uafix.net, ashdi.vip (відео більшості джерел) і api.datavex.ws (Collaps) блокують IP Cloudflare. Тому сторінки цих
 сайтів завантажує сам ТВ або Android (зі звичайної домашньої IP) і передає Worker для розбору

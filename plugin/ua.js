@@ -427,8 +427,6 @@
         is_anime: meta.is_anime,
         alt_titles: meta.alt_titles,
       };
-      // its relay hosts answer CORS: the page can be fetched from here even in a plain browser
-      if (src.cors) p.device = 1;
       relayCall(
         '/api/find',
         p,
@@ -955,11 +953,19 @@
       });
     }
 
+    function plural(n, one, few, many) {
+      var a = n % 10;
+      var b = n % 100;
+      if (a === 1 && b !== 11) return one;
+      if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return few;
+      return many;
+    }
+
     function chooseSource() {
       var items = sourcesList.map(function (s) {
         var r = results[s.id];
         var n = r && r.content && r.content.streams ? r.content.streams.length : 0;
-        var sub = !r ? 'шукаємо…' : r.content ? (meta.type === 'tv' ? n + ' епізодів' : n + ' варіантів') : r.code === 'BLOCKED' ? 'сайт блокує сервер' : r.error ? 'помилка' : 'не знайдено';
+        var sub = !r ? 'шукаємо…' : r.content ? n + ' ' + (meta.type === 'tv' ? plural(n, 'епізод', 'епізоди', 'епізодів') : plural(n, 'варіант', 'варіанти', 'варіантів')) : r.code === 'BLOCKED' ? 'сайт блокує сервер' : r.error ? 'помилка' : 'не знайдено';
         return { title: s.name, subtitle: sub, selected: state.source === s.id, id: s.id, ghost: !hasContent(s.id) };
       });
       select('Джерело', items, function (a) {

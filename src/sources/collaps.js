@@ -3,8 +3,9 @@
 // tracks (each tagged LANGUAGE="uk"/"ru"/"en") plus VTT subtitles. We only offer titles that
 // have a Ukrainian track; the plugin switches the player to the Ukrainian track on start.
 // Both the embed page and the CDN refuse Cloudflare IPs, and the CDN binds links to the
-// User-Agent/IP that opened the embed, so the page is fetched by the device (relay; the
-// embed answers CORS for any origin, so this works in a plain browser too).
+// User-Agent/IP that opened the embed, so the page is fetched by the device (relay). In a
+// plain browser the CDN refuses segments for some page origins (e.g. lampa.mx), so like the
+// other relay sources it is offered only on TV / Android apps.
 import { decodeEntities } from '../core/match.js';
 
 const EMBED = 'https://api.datavex.ws/embed';
@@ -67,8 +68,6 @@ export default {
   name: 'Collaps',
   site: 'https://api.datavex.ws',
   hosts: ['api.datavex.ws'],
-  // relay host readable by any browser (CORS): no TV/Android app needed
-  cors: true,
   types: ['movie', 'tv'],
   // the CDN binds playlist/segment links to the User-Agent that opened the embed page,
   // so the page is requested with the User-Agent of the device that will play the video
