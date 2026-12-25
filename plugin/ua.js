@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.2.0';
+  var VERSION = '0.2.1';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -703,13 +703,21 @@
       if (s.quality) info.push(Object.keys(s.quality)[0]);
       if (s.subtitles && s.subtitles.length) info.push('субтитри');
       var view = viewOf(s);
+      var percent = Math.max(0, Math.min(100, Math.round(view.percent || 0)));
+      var watched = percent >= 90;
+      // finished: a check badge; otherwise a progress bar on every card (empty if not started)
+      if (!watched && percent > 0 && view.duration) {
+        var left = Math.round((view.duration - view.time) / 60);
+        if (left > 0) info.unshift('ще ' + fmtMinutes(left));
+      }
       var el = $(
         '<div class="ua-ep selector">' +
           '<div class="ua-ep__img">' +
           '<img alt="">' +
           (num ? '<div class="ua-ep__num">' + esc(num) + '</div>' : '') +
-          (view.percent >= 90 ? '<div class="ua-ep__viewed">✓</div>' : '') +
-          '<div class="ua-ep__timeline"></div>' +
+          (watched
+            ? '<div class="ua-ep__viewed"><svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" fill="currentColor"/></svg></div>'
+            : '<div class="ua-ep__progress"><div style="width:' + percent + '%"></div></div>') +
           '</div>' +
           '<div class="ua-ep__title">' +
           esc((num ? num + '. ' : '') + name) +
@@ -719,11 +727,7 @@
           '</div>' +
           '</div>'
       );
-      if (view.percent > 0 && view.percent < 90) {
-        try {
-          el.find('.ua-ep__timeline').append(Lampa.Timeline.render(view));
-        } catch (e) {}
-      }
+      if (watched) el.addClass('ua-ep--watched');
       el.on('hover:focus', function () {
         last = el[0];
         scroll.update(el, true);
@@ -1049,20 +1053,23 @@
       '.ua-online--plain .ua-online__head{margin-bottom:1em}' +
       '.ua-online__btn{margin-right:.6em;margin-bottom:.4em}' +
       '.ua-online__btn>div{max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-      '.ua-online__grid{display:flex;flex-wrap:wrap;margin:0 -.5em;padding:.5em 0 2em}' +
-      '.ua-online--explorer .ua-online__grid{margin-right:1em}' +
+      // padding keeps the focus outline of edge cards inside the scroll's clip area
+      '.ua-online__grid{display:flex;flex-wrap:wrap;padding:.6em .6em 2em .4em}' +
+      '.ua-online--explorer .ua-online__grid{padding-right:1.6em}' +
       '.ua-ep{width:25%;padding:.5em;box-sizing:border-box;margin-bottom:.6em}' +
       '.ua-ep__img{position:relative;padding-bottom:56.25%;border-radius:.6em;overflow:hidden;background:rgba(255,255,255,.08)}' +
       '.ua-ep__img>img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s}' +
       '.ua-ep__img--loaded>img{opacity:1}' +
       '.ua-ep__num{position:absolute;left:.4em;top:.15em;font-size:1.8em;font-weight:700;text-shadow:0 1px 6px rgba(0,0,0,.9)}' +
       '.ua-ep__img--loaded .ua-ep__num{font-size:1.3em}' +
-      '.ua-ep__viewed{position:absolute;right:.5em;top:.5em;width:1.6em;height:1.6em;line-height:1.6em;text-align:center;border-radius:50%;background:rgba(0,0,0,.65);color:#ffd700;font-weight:700}' +
-      '.ua-ep__timeline{position:absolute;left:.5em;right:.5em;bottom:.4em}' +
-      '.ua-ep__timeline .time-line{margin:0}' +
+      '.ua-ep__viewed{position:absolute;right:.45em;top:.45em;width:2em;height:2em;border-radius:50%;background:#ffd700;color:#000;box-shadow:0 1px 6px rgba(0,0,0,.6)}' +
+      '.ua-ep__viewed svg{display:block;width:1.4em;height:1.4em;margin:.3em}' +
+      '.ua-ep--watched .ua-ep__img>img{filter:brightness(.6)}' +
+      '.ua-ep__progress{position:absolute;left:0;right:0;bottom:0;height:.35em;background:rgba(255,255,255,.25)}' +
+      '.ua-ep__progress>div{height:100%;background:#ffd700}' +
       '.ua-ep__title{margin-top:.5em;font-size:1.1em;font-weight:600;line-height:1.25;max-height:2.5em;overflow:hidden}' +
       '.ua-ep__info{opacity:.6;font-size:.9em;margin-top:.2em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-      '.ua-ep.focus .ua-ep__img{box-shadow:0 0 0 .25em #fff}' +
+      '.ua-ep.focus .ua-ep__img{box-shadow:0 0 0 .22em #fff}' +
       '.ua-ep.focus .ua-ep__title{color:#fff}' +
       '.ua-online__empty{width:100%;padding:2em .5em;opacity:.7;font-size:1.2em}' +
       '.ua-online__status{width:100%;opacity:.5;padding:.2em .5em}' +
