@@ -74,12 +74,21 @@ npm run dev            # http://localhost:8787 — Lampa з уже підклю�
 ## Деплой
 
 ```bash
-npx wrangler login                          # один раз
-npm run deploy:worker                       # → https://lampa-ua.<subdomain>.workers.dev
-node scripts/build.js https://lampa-ua.<subdomain>.workers.dev   # docs/ua.js для GitHub Pages
-git add docs && git commit -m "build" && git push
-# GitHub → Settings → Pages → Branch: main, folder: /docs
+gh auth login              # один раз
+npx wrangler login         # один раз
+bash scripts/deploy.sh     # Worker → GitHub-репозиторій lampa-ua → GitHub Pages
 ```
 
-Безкоштовного тарифу Cloudflare Workers (100 тис. запитів на добу) з запасом вистачить для себе й друзів:
-через Worker ідуть тільки пошукові запити, відео до нього не потрапляє.
+Скрипт виведе посилання для Lampa: `https://<нік>.github.io/lampa-ua/ua.js`.
+
+Вручну: `npm run deploy:worker`, потім `node scripts/build.js https://lampa-ua.<subdomain>.workers.dev`
+і опублікувати теку `docs/` через GitHub Pages.
+
+### Ліміти та відео-проксі
+
+* Через Worker ідуть пошукові запити та, **тільки для ashdi.vip у браузері/ТВ-вебзастосунках**, відео-сегменти
+  (ashdi дозволяє CORS лише для власного домену). Безкоштовний тариф Cloudflare дає 100 тис. запитів на добу.
+  Пошук коштує кілька запитів, а 2-годинний фільм через проксі займає ~1000 запитів-сегментів.
+  Для себе й кількох друзів цього вистачає. Android-застосунок Lampa проксі не використовує.
+* Проксі можна вимкнути: Lampa → Налаштування → UA Онлайн → «Проксі для відео ashdi» → «Ніколи».
+  Відео з zetvideo / hdvbua через проксі не йде ніколи.
