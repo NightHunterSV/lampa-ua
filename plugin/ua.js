@@ -102,7 +102,7 @@
     var net = new Lampa.Reguest();
     net.timeout(7000);
     var url = Lampa.TMDB.api(
-      type + '/' + movie.id + '?api_key=' + Lampa.TMDB.key() + '&language=uk&append_to_response=alternative_titles',
+      type + '/' + movie.id + '?api_key=' + Lampa.TMDB.key() + '&language=uk&append_to_response=alternative_titles'
     );
     net.silent(
       url,
@@ -127,7 +127,7 @@
       },
       function () {
         done(meta);
-      },
+      }
     );
   }
 
@@ -174,7 +174,7 @@
         },
         function () {
           empty('Сервер плагіна недоступний: ' + api());
-        },
+        }
       );
     }
 
@@ -200,7 +200,7 @@
         },
         function () {
           done(src, { error: 'network' });
-        },
+        }
       );
     }
 
@@ -245,7 +245,7 @@
           })
           .map(function (s) {
             return s.season;
-          }),
+          })
       ).sort(function (a, b) {
         return a - b;
       });
@@ -259,7 +259,7 @@
           })
           .map(function (s) {
             return s.voice || 'Українська';
-          }),
+          })
       );
     }
 
@@ -287,7 +287,7 @@
           esc(label) +
           '</span><span class="ua-online__btn-value">' +
           esc(value) +
-          '</span></div>',
+          '</span></div>'
       );
       b.on('hover:enter', onEnter);
       b.on('hover:focus', function () {
@@ -379,7 +379,7 @@
           esc(info.join(' · ')) +
           '</div>' +
           '<div class="ua-online__item-timeline"></div>' +
-          '</div>',
+          '</div>'
       );
       var view = null;
       try {
@@ -420,7 +420,7 @@
         },
         function () {
           cb(false);
-        },
+        }
       );
     }
 
@@ -528,7 +528,7 @@
           var voices = voicesOf(current(), state.season);
           if (voices.indexOf(state.voice) < 0) state.voice = voices[0];
           draw();
-        },
+        }
       );
     }
 
@@ -541,7 +541,7 @@
         function (a) {
           state.voice = a.v;
           draw();
-        },
+        }
       );
     }
 
@@ -610,7 +610,7 @@
     var render = e.object.activity.render();
     if (render.find('.ua-online--button').length) return;
     var btn = $(
-      '<div class="full-start__button selector ua-online--button">' + ICON + '<span>UA Онлайн</span></div>',
+      '<div class="full-start__button selector ua-online--button">' + ICON + '<span>UA Онлайн</span></div>'
     );
     btn.on('hover:enter', function () {
       openOnline(e.data.movie);
