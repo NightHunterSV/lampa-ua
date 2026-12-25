@@ -6,7 +6,7 @@
 //   GET /api/player/<episodeId>/episode               -> {videoUrl} (ashdi /vod/<id> or moonanime iframe)
 // Only Ashdi players are used (PlayerJS); Moon iframes need a browser session.
 // Episodes are resolved lazily via resolve(link) so find() stays at a few requests.
-import { pickBest } from '../core/match.js';
+import { pickBest, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://animeon.club';
@@ -21,6 +21,8 @@ async function search(ctx, q) {
     title: r.titleUa,
     original_title: r.titleEn || r.titleOriginal,
     alt: r.titleOriginal,
+    // Hikka slug carries the romaji/English name: "jujutsu-kaisen-3c90f8" -> "jujutsu kaisen"
+    hikka: r.hikkaSlug ? String(r.hikkaSlug).replace(/-[0-9a-f]{6}$/, '').replace(/-/g, ' ') : undefined,
     year: r.releaseDate ? +String(r.releaseDate).slice(0, 4) : undefined,
     type: kind(r.type),
   }));
@@ -48,13 +50,15 @@ export default {
 
   async find(meta, ctx) {
     let cands = [];
-    for (const q of [meta.title, meta.original_title].filter(Boolean)) {
+    for (const q of searchQueries(meta)) {
       cands = cands.concat(await search(ctx, q));
       if (pickBest(cands, meta, { minScore: 1 })) break;
     }
     // match against the original (Japanese) title too
     const best = pickBest(
-      cands.flatMap((c) => [c, c.alt ? { ...c, original_title: c.alt } : null].filter(Boolean)),
+      cands.flatMap((c) =>
+        [c, c.alt ? { ...c, original_title: c.alt } : null, c.hikka ? { ...c, original_title: c.hikka } : null].filter(Boolean),
+      ),
       meta,
       { minScore: 0.8 },
     );

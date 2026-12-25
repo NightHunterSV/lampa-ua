@@ -4,7 +4,7 @@
 // AES-encrypted <player-control data-tag1> attribute, so we use the .my mirror.
 // Older shows have one page per season ("Гра Престолів (Сезон 2)"); those usually share
 // a single full-series embed, but when several distinct embeds exist we merge them.
-import { pickBest, stripTags, norm } from '../core/match.js';
+import { pickBest, stripTags, norm, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://uaserials.my';
@@ -48,7 +48,7 @@ export default {
   async find(meta, ctx) {
     const noYear = { ...meta, year: undefined };
     let cands = [];
-    for (const q of [meta.title, meta.original_title].filter(Boolean)) {
+    for (const q of searchQueries(meta)) {
       const found = await search(ctx, q);
       for (const c of found) if (!cands.some((x) => x.url === c.url)) cands.push(c);
       if (pickBest(cands, noYear, { minScore: 1 })) break;

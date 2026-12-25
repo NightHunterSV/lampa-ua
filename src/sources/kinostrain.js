@@ -6,7 +6,7 @@
 //   films:  {ashdi:[{name: voice, link}], tortuga:[...], vidsrc:[...]}
 //   series: {"<episode>": {ashdi:[{name, link}], ...}}
 // Only ashdi links are used (PlayerJS, plain HLS). Series episodes resolve lazily.
-import { pickBest } from '../core/match.js';
+import { pickBest, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://kinostrain.com';
@@ -78,7 +78,7 @@ export default {
 
   async find(meta, ctx) {
     let cands = [];
-    for (const q of [meta.title, meta.original_title].filter(Boolean)) {
+    for (const q of searchQueries(meta)) {
       cands = cands.concat((await search(ctx, q)).filter((c) => c.type === meta.type));
       if (pickBest(cands, meta, { minScore: 1 })) break;
     }

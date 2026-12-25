@@ -3,7 +3,7 @@
 // Pages: films are /movie-<slug>, series are /<slug>/season-N[-xx]; every page embeds a
 // hdvbua.pro PlayerJS iframe (JSON playlist: seasons → voices → episodes). Season pages usually
 // share one embed; when they don't, the distinct embeds are merged.
-import { pickBest, stripTags, yearOk } from '../core/match.js';
+import { pickBest, stripTags, yearOk, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://uaserial.tv';
@@ -76,7 +76,7 @@ export default {
   async find(meta, ctx) {
     let cands = [];
     const byOrig = [];
-    for (const q of [meta.title, meta.original_title].filter(Boolean)) {
+    for (const q of searchQueries(meta)) {
       const found = await search(ctx, q);
       if (q === meta.original_title && q !== meta.title) byOrig.push(...found.slice(0, 3));
       for (const c of found) {

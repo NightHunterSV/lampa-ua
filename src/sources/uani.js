@@ -6,7 +6,7 @@
 // Only ashdi.vip iframes are used (PlayerJS, CORS *). moonanime answers 400/500 to non-browser
 // requests and fenixplay needs signed media tokens, so those variants are skipped.
 // Series episodes are resolved lazily via resolve(link) to keep find() at a few requests.
-import { pickBest, norm, titleScore } from '../core/match.js';
+import { pickBest, norm, titleScore, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://uani.fun';
@@ -136,7 +136,7 @@ async function matchCandidate(ctx, meta) {
     for (const c of list) if (!seen.has(c.slug)) seen.add(c.slug), cands.push(c);
   };
   let best = null;
-  for (const q of [meta.title, meta.original_title].filter(Boolean)) {
+  for (const q of searchQueries(meta)) {
     add(await search(ctx, q));
     best = pickBest(cands, meta, { minScore: 0.8 });
     if (best && best.score >= 1) break;

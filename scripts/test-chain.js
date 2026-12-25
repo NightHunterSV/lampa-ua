@@ -2,7 +2,7 @@
 // home screen), then keep opening a random recommendation of the current card — the way a
 // viewer wanders through Lampa. For every hop: run all applicable sources and check that one
 // stream actually plays. Device-relay hosts are fetched directly (this machine plays the TV).
-// Usage: node scripts/test-chain.js [--hops 30] [--seed 7] [--source id] [--pause 1500]
+// Usage: node scripts/test-chain.js [--hops 30] [--seed 7] [--start mixed|anime] [--source id] [--pause 1500]
 // Writes test/out/chain-<seed>.md and .json
 import { mkdir, writeFile } from 'node:fs/promises';
 import { sources } from '../src/sources/index.js';
@@ -16,6 +16,7 @@ const HOPS = +opt('--hops', 30);
 const SEED = +opt('--seed', Date.now() % 100000);
 const ONLY = opt('--source');
 const PAUSE = +opt('--pause', 1500);
+const START = opt('--start', 'mixed'); // mixed | anime
 
 let rnd = SEED >>> 0;
 function random() {
@@ -61,6 +62,11 @@ async function metaOf(type, id) {
 }
 
 async function startPoint() {
+  if (START === 'anime') {
+    const page = 1 + Math.floor(random() * 3);
+    const j = await tmdb(`discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&page=${page}`);
+    return { type: 'tv', id: pick(j.results).id };
+  }
   const lists = [
     ['trending/movie/week', 'movie'],
     ['trending/tv/week', 'tv'],

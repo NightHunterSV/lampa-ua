@@ -1,7 +1,7 @@
 // Eneyida (eneyida.tv) — DLE site. Search results carry title, year and original
 // title. Each page embeds a hdvbua.pro PlayerJS iframe: /vid/<id> for films
 // (single m3u8) and /embed/<id> for series (JSON playlist: season > voice > episode).
-import { pickBest, stripTags } from '../core/match.js';
+import { pickBest, stripTags, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://eneyida.tv';
@@ -47,7 +47,7 @@ export default {
 
   async find(meta, ctx) {
     let cands = [];
-    for (const q of [meta.title, meta.original_title].filter(Boolean)) {
+    for (const q of searchQueries(meta)) {
       cands = cands.concat(await search(ctx, q));
       if (pickBest(cands, meta, { minScore: 1 })) break;
     }

@@ -1,6 +1,6 @@
 // UAFlix (uafix.net) — DLE site, films have a zetvideo/ashdi iframe on the page,
 // series have one page per episode (resolved lazily via resolve()).
-import { pickBest, stripTags } from '../core/match.js';
+import { pickBest, stripTags, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://uafix.net';
@@ -60,7 +60,7 @@ export default {
 
   async find(meta, ctx) {
     let cands = [];
-    for (const q of [meta.title, meta.original_title].filter(Boolean)) {
+    for (const q of searchQueries(meta)) {
       cands = cands.concat(await search(ctx, q));
       if (pickBest(cands, { ...meta, year: undefined }, { minScore: 1 })) break;
     }

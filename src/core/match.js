@@ -43,6 +43,32 @@ export function stripTags(s = '') {
   return decodeEntities(String(s).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
+// Search queries for a title: local title, original title, then up to `alts` Latin alternative
+// titles from TMDB (e.g. the English name of an anime whose original title is Japanese).
+// Sources try them in order and stop at the first exact match, so extras cost only on misses.
+export function searchQueries(meta, alts = 2) {
+  const out = [];
+  const seen = new Set();
+  const add = (q) => {
+    const k = norm(q || '');
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      out.push(q);
+    }
+  };
+  add(meta.title);
+  add(meta.original_title);
+  let n = 0;
+  for (const a of meta.alt_titles || []) {
+    if (n >= alts) break;
+    if (!/[a-z]/i.test(a) || /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/.test(a)) continue;
+    const before = out.length;
+    add(a.replace(/\s*\(\d{4}\)\s*$/, ''));
+    if (out.length > before) n++;
+  }
+  return out;
+}
+
 // Score how well a candidate title matches the requested meta. 0..1.
 export function titleScore(candidate, meta) {
   const c = norm(cleanTitle(candidate));

@@ -2,7 +2,7 @@
 // search (do=search) and pages that embed a PlayerJS iframe (ashdi / hdvbua / zetvideo).
 // Templates differ, so we read search results loosely (links to /<id>-slug.html) and
 // verify each candidate on its own page: title, original title, year, player iframe.
-import { pickBest, stripTags, decodeEntities } from '../core/match.js';
+import { pickBest, stripTags, decodeEntities, searchQueries } from '../core/match.js';
 import { extractPlayer, flattenPlaylist } from '../players/playerjs.js';
 
 function abs(site, u) {
@@ -93,7 +93,7 @@ export function dleSource(cfg) {
 
     async find(meta, ctx) {
       const tried = new Set();
-      const queries = [meta.title, meta.original_title].filter((q, i, a) => q && a.indexOf(q) === i);
+      const queries = searchQueries(meta, 1);
       for (const q of queries) {
         const links = (await search(ctx, q)).filter((u) => !tried.has(u)).slice(0, 4);
         const pages = [];
