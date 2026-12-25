@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.3.0';
+  var VERSION = '0.3.1';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -354,6 +354,8 @@
     var episodesInfo = {}; // season -> {episode: tmdb episode}
     var cards = []; // rendered episode cards, for lazy images
     var last = null;
+    var lastHead = null; // filter button to return to from the list
+    var lastCard = null; // card to return to from the filters
     var destroyed = false;
 
     if (Lampa.Explorer) {
@@ -556,7 +558,7 @@
       var c = current();
       return streamsOf(c).filter(function (s) {
         if (state.season && s.season !== state.season) return false;
-        if (state.voice && voiceOf(s) !== state.voice) return false;
+        if (state.season && state.voice && voiceOf(s) !== state.voice) return false;
         return true;
       });
     }
@@ -596,6 +598,7 @@
       b.on('hover:enter', onEnter);
       b.on('hover:focus', function () {
         last = b[0];
+        lastHead = b[0];
       });
       return b;
     }
@@ -618,7 +621,8 @@
       var seasons = seasonsOf(c);
       if (seasons.length) head.append(button('Сезон', state.season, chooseSeason));
       var voices = voicesOf(c, state.season);
-      if (voices.length > 1 || (voices.length === 1 && seasons.length)) head.append(button('Озвучка', state.voice, chooseVoice));
+      // movies list every voice as its own row, so the voice filter is only for series
+      if (seasons.length && voices.length) head.append(button('Озвучка', state.voice, chooseVoice));
       var active = Lampa.Activity.active();
       if (active && active.activity === self.activity && Lampa.Controller.enabled().name === 'content') {
         if (focusedIdx >= 0) last = head.children().eq(focusedIdx)[0];
@@ -641,6 +645,7 @@
       }
       self.activity.loader(false);
       last = null;
+      lastCard = null;
       cards = [];
       grid.empty();
       scroll.reset();
@@ -664,10 +669,15 @@
           x._view = null; // the player writes progress to storage, not to our cached object
         });
         var resume = resumeIndex(items);
+        if (!state.season && saved.voice) {
+          // movies: the row with the voice watched last time
+          for (var v = 0; v < items.length; v++) if (voiceOf(items[v]) === saved.voice) resume = v;
+        }
+        grid.toggleClass('ua-online__grid--rows', !state.season);
         items.forEach(function (s, i) {
           var el = card(s, i, items);
           cards.push({ el: el, s: s, loaded: false });
-          if (i === resume) last = el[0];
+          if (i === resume) last = lastCard = el[0];
           grid.append(el);
         });
         if (!items.length) message('Порожньо');
@@ -745,17 +755,22 @@
             ? '<div class="ua-ep__viewed"><svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" fill="currentColor"/></svg></div>'
             : '<div class="ua-ep__progress"><div style="width:' + percent + '%"></div></div>') +
           '</div>' +
+          '<div class="ua-ep__body">' +
           '<div class="ua-ep__title">' +
           esc((num ? num + '. ' : '') + name) +
           '</div>' +
           '<div class="ua-ep__info">' +
           esc(info.join(' · ')) +
           '</div>' +
+          (!s.season && percent > 0 && !watched ? '<div class="ua-ep__bar"><div style="width:' + percent + '%"></div></div>' : '') +
+          '</div>' +
           '</div>'
       );
       if (watched) el.addClass('ua-ep--watched');
+      if (!s.season) el.addClass('ua-ep--row');
       el.on('hover:focus', function () {
         last = el[0];
+        lastCard = el[0];
         scroll.update(el, true);
         loadImagesAround(index);
       });
@@ -835,6 +850,7 @@
 
     function play(s, list) {
       touched = true;
+      if (!s.season) state.voice = voiceOf(s);
       remember();
       Lampa.Loading.start(function () {
         Lampa.Loading.stop();
@@ -966,7 +982,11 @@
         var r = results[s.id];
         var n = r && r.content && r.content.streams ? r.content.streams.length : 0;
         var sub = !r ? 'шукаємо…' : r.content ? n + ' ' + (meta.type === 'tv' ? plural(n, 'епізод', 'епізоди', 'епізодів') : plural(n, 'варіант', 'варіанти', 'варіантів')) : r.code === 'BLOCKED' ? 'сайт блокує сервер' : r.error ? 'помилка' : 'не знайдено';
-        return { title: s.name, subtitle: sub, selected: state.source === s.id, id: s.id, ghost: !hasContent(s.id) };
+        return { title: s.name, subtitle: sub, selected: state.source === s.id, id: s.id, ghost: !hasContent(s.id), n: n, rank: r ? (r.content ? 0 : 2) : 1, order: srcIndex(s.id) };
+      });
+      // found (most episodes / variants first), then still searching, then nothing found
+      items.sort(function (a, b) {
+        return a.rank - b.rank || b.n - a.n || a.order - b.order;
       });
       select('Джерело', items, function (a) {
         if (!hasContent(a.id)) return;
@@ -1017,6 +1037,30 @@
       self.start();
     }
 
+    function focusedEl() {
+      return html.find('.selector.focus')[0] || null;
+    }
+
+    function isCard(el) {
+      return grid[0].contains(el) && $(el).hasClass('ua-ep');
+    }
+
+    function inFirstRow(el) {
+      var first = cards.length ? cards[0].el[0] : null;
+      return !first || Math.abs(el.offsetTop - first.offsetTop) < 4;
+    }
+
+    function headTarget() {
+      if (lastHead && head[0].contains(lastHead)) return lastHead;
+      return head.children()[0] || null;
+    }
+
+    function cardTarget() {
+      if (lastCard && grid[0].contains(lastCard)) return lastCard;
+      var sel = grid.find('.selector')[0];
+      return sel || null;
+    }
+
     // ----- lifecycle -----
     this.start = function () {
       if (Lampa.Activity.active() && Lampa.Activity.active().activity !== this.activity) return;
@@ -1026,11 +1070,24 @@
           Lampa.Controller.collectionSet(focusArea());
           Lampa.Controller.collectionFocus(last || false, focusArea());
         },
+        // Navigator only moves to an element straight above/below, so from most cards
+        // "up" never reached the filters (and "down" from most filters never reached the
+        // cards): jump between the two areas from anywhere in the edge row
         up: function () {
+          var f = focusedEl();
+          if (f && isCard(f) && inFirstRow(f)) {
+            var h = headTarget();
+            if (h) return Lampa.Controller.collectionFocus(h, focusArea());
+          }
           if (Navigator.canmove('up')) Navigator.move('up');
           else Lampa.Controller.toggle('head');
         },
         down: function () {
+          var f = focusedEl();
+          if (f && head[0].contains(f)) {
+            var c = cardTarget();
+            if (c) return Lampa.Controller.collectionFocus(c, focusArea());
+          }
           Navigator.move('down');
         },
         left: function () {
@@ -1154,8 +1211,19 @@
       '.ua-ep__viewed{position:absolute;right:.45em;top:.45em;width:2em;height:2em;border-radius:50%;background:#ffd700;color:#000;box-shadow:0 1px 6px rgba(0,0,0,.6)}' +
       '.ua-ep__viewed svg{display:block;width:1.4em;height:1.4em;margin:.3em}' +
       '.ua-ep--watched .ua-ep__img>img{filter:brightness(.6)}' +
-      '.ua-ep__progress{position:absolute;left:0;right:0;bottom:0;height:.35em;background:rgba(255,255,255,.25)}' +
-      '.ua-ep__progress>div{height:100%;background:#ffd700}' +
+      // dark track + bright fill: readable on light and dark stills
+      '.ua-ep__progress{position:absolute;left:0;right:0;bottom:0;height:.5em;background:rgba(0,0,0,.7);box-shadow:0 -1px 0 rgba(255,255,255,.25)}' +
+      '.ua-ep__progress>div{height:100%;background:#ffd700;box-shadow:0 0 .4em rgba(255,215,0,.9)}' +
+      // movies: full-width rows (thumbnail, voice, info, progress)
+      '.ua-ep--row{width:100%;display:flex;align-items:center;margin-bottom:.2em;padding:.4em .5em}' +
+      '.ua-ep--row .ua-ep__img{width:11em;flex-shrink:0;padding-bottom:6.2em}' +
+      '.ua-ep--row .ua-ep__body{flex-grow:1;min-width:0;padding-left:1.2em}' +
+      '.ua-ep--row .ua-ep__title{margin-top:0;font-size:1.4em}' +
+      '.ua-ep--row .ua-ep__info{font-size:1.05em;margin-top:.3em}' +
+      '.ua-ep--row .ua-ep__progress{display:none}' +
+      '.ua-ep__bar{margin-top:.6em;height:.35em;border-radius:.2em;background:rgba(255,255,255,.2);max-width:24em}' +
+      '.ua-ep__bar>div{height:100%;border-radius:.2em;background:#ffd700}' +
+      '.ua-ep--row.focus{background:rgba(255,255,255,.1);border-radius:.8em}' +
       '.ua-ep__title{margin-top:.5em;font-size:1.1em;font-weight:600;line-height:1.25;max-height:2.5em;overflow:hidden}' +
       '.ua-ep__info{opacity:.6;font-size:.9em;margin-top:.2em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '.ua-ep.focus .ua-ep__img{box-shadow:0 0 0 .22em #fff}' +
