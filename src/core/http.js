@@ -6,9 +6,10 @@ export const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
 export class BlockedError extends Error {
-  constructor(url) {
+  constructor(url, challenge = false) {
     super('blocked by anti-bot protection: ' + new URL(url).host);
     this.code = 'BLOCKED';
+    this.challenge = challenge;
   }
 }
 
@@ -45,7 +46,7 @@ export function hostMatches(url, hosts) {
   }
 }
 
-export function createContext({ timeout = 10000, log = () => {}, relay = null } = {}) {
+export function createContext({ timeout = 10000, log = () => {}, relay = null, clientUA = '' } = {}) {
   // Respect rate limits: on HTTP 429 wait (Retry-After or 3s/6s) and retry, max 2 times.
   async function request(url, opts = {}) {
     for (let attempt = 0; ; attempt++) {
@@ -100,7 +101,7 @@ export function createContext({ timeout = 10000, log = () => {}, relay = null } 
         err.retryAfter = +res.headers.get('retry-after') || 0;
         throw err;
       }
-      if (looksBlocked(res.status, text)) throw new BlockedError(url);
+      if (looksBlocked(res.status, text)) throw new BlockedError(url, BOT_MARKERS.some((m) => text.includes(m)));
       if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status} for ${url}`);
       return { status: res.status, url: res.url || url, text };
     } catch (e) {
@@ -113,6 +114,8 @@ export function createContext({ timeout = 10000, log = () => {}, relay = null } 
 
   return {
     request,
+    // User-Agent of the device that will play the stream (for CDNs that bind links to it)
+    clientUA,
     async get(url, opts) {
       return (await request(url, opts)).text;
     },

@@ -41,6 +41,7 @@ http
       if (url.pathname.startsWith('/api/')) {
         const headers = {};
         if (req.headers.range) headers.range = req.headers.range;
+        if (req.headers['user-agent']) headers['user-agent'] = req.headers['user-agent'];
         // read POST body (device relay pages)
         let body;
         if (req.method === 'POST') {

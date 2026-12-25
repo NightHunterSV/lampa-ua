@@ -7,7 +7,7 @@ const args = process.argv.slice(2);
 const apiIdx = args.indexOf('--api');
 const API = apiIdx >= 0 ? args.splice(apiIdx, 2)[1] : null;
 const [source, title, original_title, year, type = 'movie', anime] = args;
-const env = { RELAY_HOSTS: process.env.RELAY_HOSTS || 'uafix.net,ashdi.vip' };
+const env = { RELAY_HOSTS: process.env.RELAY_HOSTS || 'uafix.net,ashdi.vip,api.datavex.ws' };
 
 async function call(path, params, pages) {
   const qs = new URLSearchParams({ ...params, device: '1' }).toString();

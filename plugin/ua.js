@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.2.2';
+  var VERSION = '0.3.0';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -100,7 +100,7 @@
     var net = new Lampa.Reguest();
     net.timeout(7000);
     var url = Lampa.TMDB.api(
-      type + '/' + movie.id + '?api_key=' + Lampa.TMDB.key() + '&language=uk&append_to_response=alternative_titles'
+      type + '/' + movie.id + '?api_key=' + Lampa.TMDB.key() + '&language=uk&append_to_response=alternative_titles,external_ids'
     );
     net.silent(
       url,
@@ -109,6 +109,7 @@
           meta.title = j.title || j.name || meta.title;
           meta.original_title = j.original_title || j.original_name || meta.original_title;
           if (j.imdb_id) meta.imdb_id = j.imdb_id;
+          else if (j.external_ids && j.external_ids.imdb_id) meta.imdb_id = j.external_ids.imdb_id;
           var alts = (j.alternative_titles && (j.alternative_titles.titles || j.alternative_titles.results)) || [];
           meta.alt_titles = alts
             .filter(function (a) {
@@ -371,6 +372,9 @@
     scroll.append(grid);
 
     function onPlayerDestroy() {
+      try {
+        Lampa.PlayerVideo.listener.remove('tracks', onTracks);
+      } catch (e) {}
       setTimeout(function () {
         if (!destroyed && current()) draw();
       }, 0);
@@ -423,6 +427,8 @@
         is_anime: meta.is_anime,
         alt_titles: meta.alt_titles,
       };
+      // its relay hosts answer CORS: the page can be fetched from here even in a plain browser
+      if (src.cors) p.device = 1;
       relayCall(
         '/api/find',
         p,
@@ -444,6 +450,11 @@
       return !!(r && r.content && r.content.streams && r.content.streams.length);
     }
 
+    function srcIndex(id) {
+      for (var i = 0; i < sourcesList.length; i++) if (sourcesList[i].id === id) return i;
+      return 999;
+    }
+
     function savedSourcePending() {
       if (!saved.source) return false;
       for (var i = 0; i < sourcesList.length; i++) if (sourcesList[i].id === saved.source) return !results[saved.source];
@@ -454,7 +465,12 @@
       if (destroyed) return;
       pending--;
       results[src.id] = r;
-      if (!state.source || (!touched && src.id === saved.source && state.source !== src.id && hasContent(src.id))) {
+      if (
+        !state.source ||
+        (!touched && src.id === saved.source && state.source !== src.id && hasContent(src.id)) ||
+        // a source higher in the list answered later: prefer it until the viewer touches anything
+        (!touched && !hasContent(saved.source) && hasContent(src.id) && srcIndex(src.id) < srcIndex(state.source))
+      ) {
         // wait a little for the source the viewer used last time
         if (savedSourcePending()) return drawHead();
         var pick = hasContent(saved.source) ? saved.source : null;
@@ -820,6 +836,7 @@
     }
 
     function play(s, list) {
+      touched = true;
       remember();
       Lampa.Loading.start(function () {
         Lampa.Loading.stop();
@@ -834,6 +851,8 @@
             if (e.file) playlist.push(toPlayer(e));
           });
         }
+        audioNames = s.audio || null;
+        preferUkAudio();
         Lampa.Player.play(data);
         if (playlist.length > 1) Lampa.Player.playlist(playlist);
         else Lampa.Player.playlist([data]);
@@ -841,6 +860,55 @@
         // resolve the remaining episodes of the season in the background for next/prev
         if (s.season) backgroundResolve(list);
       });
+    }
+
+    // Multi-audio streams (e.g. Collaps) often default to a non-Ukrainian track: switch the
+    // player to the first Ukrainian one whenever it reports its tracks (each new episode too).
+    function isUkTrack(t) {
+      var l = String((t && (t.language || t.lang)) || '') + ' ' + String((t && (t.label || t.name)) || '');
+      return /(^|[^a-z])(uk|ukr|ua)([^a-z]|$)|укр/i.test(l);
+    }
+
+    var audioNames = null;
+
+    function onTracks(e) {
+      var t = (e && e.tracks) || [];
+      // studio names instead of "ukr4" (index into the source's audio list)
+      if (audioNames) {
+        for (var n = 0; n < t.length; n++) {
+          var m = String(t[n].name || t[n].label || '').match(/^[a-z]{2,4}(\d+)$/i);
+          if (m && audioNames[+m[1]]) {
+            try {
+              if (t[n].name) t[n].name = audioNames[+m[1]];
+              else t[n].label = audioNames[+m[1]];
+            } catch (err) {}
+          }
+        }
+      }
+      if (t.length < 2) return;
+      var uk = -1;
+      var cur = -1;
+      for (var i = 0; i < t.length; i++) {
+        if (uk < 0 && isUkTrack(t[i])) uk = i;
+        if (t[i].selected || t[i].enabled) cur = i;
+      }
+      if (uk < 0 || (cur >= 0 && isUkTrack(t[cur]))) return;
+      try {
+        for (var j = 0; j < t.length; j++) {
+          if (j !== uk) {
+            t[j].selected = false;
+            t[j].enabled = false;
+          }
+        }
+        t[uk].enabled = true;
+        t[uk].selected = true;
+      } catch (err) {}
+    }
+
+    function preferUkAudio() {
+      if (!Lampa.PlayerVideo || !Lampa.PlayerVideo.listener) return;
+      Lampa.PlayerVideo.listener.remove('tracks', onTracks);
+      Lampa.PlayerVideo.listener.follow('tracks', onTracks);
     }
 
     function backgroundResolve(list) {

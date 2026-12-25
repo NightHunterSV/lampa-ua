@@ -4,5 +4,11 @@ import eneyida from './eneyida.js';
 import uaserials from './uaserials.js';
 import uaserialtv from './uaserialtv.js';
 import uani from './uani.js';
+import kinotron from './kinotron.js';
+import animeua from './animeua.js';
+import animeon from './animeon.js';
+import bambooua from './bambooua.js';
+import collaps from './collaps.js';
+import kinostrain from './kinostrain.js';
 
-export const sources = [uafix, eneyida, uaserials, uaserialtv, uani];
+export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, kinotron, uani, animeon, animeua, bambooua, collaps];

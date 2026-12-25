@@ -11,5 +11,5 @@ fallthrough = true
 [vars]
 # uafix.net and ashdi.vip (UAni videos) block Cloudflare IPs. Their pages are fetched by the
 # viewer's device (TV / Android Lampa apps) and sent to the Worker for parsing ("device relay").
-RELAY_HOSTS = "uafix.net,ashdi.vip"
+RELAY_HOSTS = "uafix.net,ashdi.vip,api.datavex.ws"
 DISABLED_SOURCES = ""

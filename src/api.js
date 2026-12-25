@@ -38,8 +38,8 @@ export function applicable(src, meta) {
   return !src.types || src.types.includes(meta.type);
 }
 
-export async function runSource(src, meta, { timeout = 12000, log, relay = null } = {}) {
-  const ctx = createContext({ timeout: Math.min(timeout, 10000), log, relay });
+export async function runSource(src, meta, { timeout = 12000, log, relay = null, clientUA = '' } = {}) {
+  const ctx = createContext({ timeout: Math.min(timeout, 10000), log, relay, clientUA });
   const started = Date.now();
   let timer;
   try {
@@ -147,10 +147,12 @@ export async function handleApi(request, env = {}) {
   if (url.pathname === '/api/sources') {
     const rh = relayHosts(env);
     return json(
-      sources.map(({ id, name, site, types, animeOnly, hosts = [] }) => ({
+      sources.map(({ id, name, site, types, animeOnly, hosts = [], cors }) => ({
         id, name, site, types, animeOnly,
         // true: works only when the device can fetch pages itself (TV / Android apps)
-        device: hosts.some((h) => rh.includes(h)),
+        device: !cors && hosts.some((h) => rh.includes(h)),
+        // relay hosts that any browser can read (CORS): the plugin always relays them
+        cors: !!cors,
       })),
     );
   }
@@ -162,11 +164,13 @@ export async function handleApi(request, env = {}) {
     const list = sources.filter((s) => (only ? s.id === only : applicable(s, meta)));
     if (only && !list.length) return json({ error: 'unknown source' }, 404);
     const relay = await readRelay(request, relayHosts(env), url.searchParams.get('device') === '1');
-    const key = url.search;
+    const clientUA = (request.headers.get('user-agent') || '').slice(0, 400);
+    // Collaps links are bound to the player's User-Agent
+    const key = url.search + (list.some((s) => s.perClient) ? '|' + clientUA : '');
     const hit = !relay && cache.get(key);
     if (hit && Date.now() - hit.t < TTL) return json(hit.data, 200, { 'X-Cache': 'HIT' });
     const results = await Promise.all(
-      list.map((s) => runSource(s, meta, { relay: relay && { ...relay, need: [] } })),
+      list.map((s) => runSource(s, meta, { relay: relay && { ...relay, need: [] }, clientUA })),
     );
     const data = { meta, results };
     // results built from device-fetched pages may carry links bound to that device's IP: no shared cache

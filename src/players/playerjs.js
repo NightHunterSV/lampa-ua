@@ -26,14 +26,29 @@ function parseQualityString(file) {
   return { file: quality[bestKey], quality };
 }
 
+// language code for Lampa's automatic subtitle pick (Settings → Player → Subtitles language)
+export function subLang(label) {
+  const l = String(label || '');
+  if (/укр|ukr|\bua\b|\buk\b/i.test(l)) return 'uk';
+  if (/eng|англ/i.test(l)) return 'en';
+  return undefined;
+}
+
+function sub(label, url) {
+  const s = { label, url };
+  const lang = subLang(label);
+  if (lang) s.language = lang;
+  return s;
+}
+
 function pickSubtitles(html) {
   const m = html.match(/["']?subtitle["']?\s*:\s*(["'])([\s\S]*?)\1/);
   if (!m || !m[2]) return undefined;
   const subs = [];
   for (const part of m[2].split(',')) {
     const mm = part.match(/^\[([^\]]+)\](.+)$/);
-    if (mm) subs.push({ label: mm[1], url: mm[2] });
-    else if (/^https?:/.test(part)) subs.push({ label: 'Subtitles', url: part });
+    if (mm) subs.push(sub(mm[1], mm[2]));
+    else if (/^https?:/.test(part)) subs.push(sub('Субтитри', part));
   }
   return subs.length ? subs : undefined;
 }
@@ -73,7 +88,7 @@ export function flattenPlaylist(list, defaultVoice) {
             .split(',')
             .map((p) => p.match(/^\[([^\]]+)\](.+)$/))
             .filter(Boolean)
-            .map((m) => ({ label: m[1], url: m[2] }));
+            .map((m) => sub(m[1], m[2]));
         }
         out.push(s);
       }

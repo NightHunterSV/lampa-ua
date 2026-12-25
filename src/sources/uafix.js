@@ -71,7 +71,14 @@ export default {
       .sort((a, b) => b.s.score - a.s.score)
       .slice(0, 3);
     for (const c of ranked) {
-      const html = await ctx.get(c.url);
+      let html;
+      try {
+        html = await ctx.get(c.url);
+      } catch (e) {
+        // some pages are for registered users only (HTTP 403 "Гості не мають доступу"): skip them
+        if (e.code === 'BLOCKED' && !e.challenge) continue;
+        throw e;
+      }
       const year = pageYear(html);
       const best = pickBest([{ ...c, year }], meta, { minScore: 0.8 });
       if (!best) continue;
