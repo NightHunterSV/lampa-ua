@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.2.1';
+  var VERSION = '0.2.2';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -370,6 +370,15 @@
     scroll.body().addClass('ua-online__scroll');
     scroll.append(grid);
 
+    function onPlayerDestroy() {
+      setTimeout(function () {
+        if (!destroyed && current()) draw();
+      }, 0);
+    }
+    try {
+      Lampa.Player.listener.follow('destroy', onPlayerDestroy);
+    } catch (e) {}
+
     this.create = function () {
       this.activity.loader(true);
       loadMeta(movie, function (m) {
@@ -637,6 +646,9 @@
         if (!pending) appendStatus();
       } else {
         var items = visible();
+        items.forEach(function (x) {
+          x._view = null; // the player writes progress to storage, not to our cached object
+        });
         var resume = resumeIndex(items);
         items.forEach(function (s, i) {
           var el = card(s, i, items);
@@ -969,6 +981,9 @@
     this.stop = function () {};
     this.destroy = function () {
       destroyed = true;
+      try {
+        Lampa.Player.listener.remove('destroy', onPlayerDestroy);
+      } catch (e) {}
       network.clear();
       scroll.destroy();
       if (explorer) explorer.destroy();
