@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.5.1';
+  var VERSION = '0.5.2';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -399,6 +399,19 @@
     });
   }
 
+  function uniqVoices(list) {
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i].voice || '?';
+      if (!seen[v]) {
+        seen[v] = 1;
+        out.push(v);
+      }
+    }
+    return out.slice(0, 6).join(' | ') + (out.length > 6 ? ' …+' + (out.length - 6) : '');
+  }
+
   // ---------- diagnostics ----------
   // Settings → «Надіслати діагностику»: a report without tokens, passwords or e-mails goes to
   // the plugin server, the TV shows a short code to pass on. Kept there for 7 days.
@@ -663,6 +676,15 @@
     var lastHead = null; // filter button to return to from the list
     var lastCard = null; // card to return to from the filters
     var destroyed = false;
+    // state of the open screen for diagnostics / remote debugging (no tokens)
+    window.ua_online_state = function () {
+      var out = { title: meta && meta.title, type: meta && meta.type, pending: pending, source: state.source, sources: {} };
+      sourcesList.forEach(function (s) {
+        var r = results[s.id];
+        out.sources[s.id] = !r ? 'pending' : r.content && r.content.streams ? r.content.streams.length + ' · ' + uniqVoices(r.content.streams) : r.error ? 'error: ' + String(r.error).slice(0, 120) : 'none';
+      });
+      return out;
+    };
 
     if (Lampa.Explorer) {
       explorer = new Lampa.Explorer(object);

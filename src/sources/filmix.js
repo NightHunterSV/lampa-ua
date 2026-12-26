@@ -154,6 +154,7 @@ export default {
     if (!best) return null;
     const [post, pro] = await Promise.all([api(ctx, auth, 'post/' + best.id), isPro(ctx, auth)]);
     const pl = (post && post.player_links) || {};
+    ctx.log('player_links: ' + JSON.stringify(pl).replace(/\/s\/[^/]+\//g, '/s/…/').slice(0, 1200));
     const maxQ = pro ? 4320 : 720;
     const streams = wantSerial && pl.playlist && !Array.isArray(pl.playlist)
       ? serialStreams(pl.playlist, maxQ)

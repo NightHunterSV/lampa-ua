@@ -186,8 +186,14 @@ export async function handleApi(request, env = {}) {
     const key = url.search + (list.some((s) => s.perClient) ? '|' + clientUA : '');
     const hit = !relay && !personal && cache.get(key);
     if (hit && Date.now() - hit.t < TTL) return json(hit.data, 200, { 'X-Cache': 'HIT' });
+    // debug=1: request log for each source, with tokens and ids hidden (for diagnostics)
+    const debug = url.searchParams.get('debug') === '1';
     const results = await Promise.all(
-      list.map((s) => runSource(s, meta, { relay: relay && { ...relay, need: [] }, clientUA, auth })),
+      list.map((s) => {
+        const lines = [];
+        const log = debug ? (m) => lines.push(String(m).replace(/(user_dev_(token|id)=)[^&\s]+/g, '$1…').slice(0, 300)) : undefined;
+        return runSource(s, meta, { relay: relay && { ...relay, need: [] }, clientUA, auth, log }).then((r) => (debug ? { ...r, log: lines } : r));
+      }),
     );
     const data = { meta, results };
     // results built from device-fetched pages may carry links bound to that device's IP, and
