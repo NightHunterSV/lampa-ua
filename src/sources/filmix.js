@@ -68,11 +68,12 @@ async function isPro(ctx, auth) {
 
 // "Дубляж [1080+, Ukr, ТакТребаПродакшн]" -> "ТакТребаПродакшн · дубляж"; non-Ukrainian voices get "· рос."
 // so the plugin lists them after the Ukrainian ones.
-function voiceName(raw) {
+function voiceName(raw, link = '') {
   const m = String(raw).match(/^([^\[]*)\[([^\]]*)\]/);
   const base = (m ? m[1] : String(raw)).trim();
   const tags = m ? m[2].split(',').map((x) => x.trim()).filter((x) => x && !QUALITY_TAG.test(x)) : [];
-  const ua = UA_RE.test(raw);
+  // «HEVC 4К AC3» says nothing, but the file name does: ...DUB.rus.ukr_[2160].mp4
+  const ua = UA_RE.test(raw) || /[._]ukr[._\[]/i.test(String(link).split('/').pop());
   let name = tags.length ? tags.join(', ') + (base ? ' · ' + base.toLowerCase() : '') : base || 'Filmix';
   if (/оригинал|original/i.test(name)) return 'Оригінал';
   if (!ua) name += ' · рос.';
@@ -96,7 +97,7 @@ function movieStreams(movies, maxQ) {
     const link = v.link.replace(m[0], '_%s.mp4');
     const quality = qualityMap(link, m[1].split(','), maxQ);
     if (!quality) continue;
-    out.push({ voice: voiceName(v.translation), file: quality[Object.keys(quality)[0]], quality });
+    out.push({ voice: voiceName(v.translation, v.link), file: quality[Object.keys(quality)[0]], quality });
   }
   return out;
 }
@@ -154,7 +155,7 @@ export default {
     if (!best) return null;
     const [post, pro] = await Promise.all([api(ctx, auth, 'post/' + best.id), isPro(ctx, auth)]);
     const pl = (post && post.player_links) || {};
-    ctx.log('player_links: ' + JSON.stringify(pl).replace(/\/s\/[^/]+\//g, '/s/…/').slice(0, 1200));
+    if (pl.movie && pl.movie.length === 1 && /^заблокировано/i.test(pl.movie[0].translation || '')) ctx.log('filmix: blocked for the server region');
     const maxQ = pro ? 4320 : 720;
     const streams = wantSerial && pl.playlist && !Array.isArray(pl.playlist)
       ? serialStreams(pl.playlist, maxQ)

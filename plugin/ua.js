@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.5.2';
+  var VERSION = '0.5.3';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -88,8 +88,9 @@
   // Ukrainian title from TMDB regardless of interface language.
   function loadMeta(movie, done) {
     var type = movie.name || movie.first_air_date ? 'tv' : 'movie';
+    var own = movie.title || movie.name;
     var meta = {
-      title: movie.title || movie.name,
+      title: own && !/не найден|не знайдено|not found/i.test(own) ? own : movie.original_title || movie.original_name,
       original_title: movie.original_title || movie.original_name,
       year: yearOf(movie),
       type: type,
@@ -101,26 +102,41 @@
     var net = new Lampa.Reguest();
     net.timeout(7000);
     var url = Lampa.TMDB.api(
-      type + '/' + movie.id + '?api_key=' + Lampa.TMDB.key() + '&language=uk&append_to_response=alternative_titles,external_ids'
+      type + '/' + movie.id + '?api_key=' + Lampa.TMDB.key() + '&language=uk&append_to_response=alternative_titles,external_ids,translations'
     );
     net.silent(
       url,
       function (j) {
         if (j) {
-          meta.title = j.title || j.name || meta.title;
+          var t = j.title || j.name;
+          // some TMDB proxies answer «Фильм не найден» for titles they don't have yet
+          if (t && !/не найден|не знайдено|not found/i.test(t)) meta.title = t;
           meta.original_title = j.original_title || j.original_name || meta.original_title;
+          // the card's date can be a local re-release (Hocus Pocus 2: 2024 instead of 2022)
+          var y = ((j.release_date || j.first_air_date || '') + '').slice(0, 4);
+          if (/^\d{4}$/.test(y)) meta.year = y;
           if (j.imdb_id) meta.imdb_id = j.imdb_id;
           else if (j.external_ids && j.external_ids.imdb_id) meta.imdb_id = j.external_ids.imdb_id;
           var alts = (j.alternative_titles && (j.alternative_titles.titles || j.alternative_titles.results)) || [];
-          meta.alt_titles = alts
+          var names = alts
             .filter(function (a) {
               return ['UA', 'US', 'GB'].indexOf(a.iso_3166_1) >= 0;
             })
             .map(function (a) {
               return a.title;
-            })
-            .slice(0, 4)
-            .join('|');
+            });
+          // the English title first: anime sites name things differently in Ukrainian
+          // («отоме гейм» / «отоме-грі»), but search by English titles too
+          var tr = (j.translations && j.translations.translations) || [];
+          for (var ti = 0; ti < tr.length; ti++) {
+            var d = tr[ti].data || {};
+            var en = tr[ti].iso_639_1 === 'en' && (d.title || d.name);
+            if (en && names.indexOf(en) < 0) {
+              names.unshift(en);
+              break;
+            }
+          }
+          meta.alt_titles = names.slice(0, 4).join('|');
           if (!meta.is_anime && j.genres) meta.is_anime = isAnime({ genres: j.genres, original_language: j.original_language }) ? 1 : 0;
         }
         done(meta);

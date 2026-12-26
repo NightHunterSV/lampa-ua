@@ -9,6 +9,9 @@ export function norm(s = '') {
     .replace(/ё/g, 'е')
     .replace(/&amp;/g, '&')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    // "Hunter x Hunter" / "Hunter × Hunter" / "Мисливець х Мисливець" compare equal
+    .replace(/(^| )[xх](?= |$)/g, ' ')
+    .replace(/ +/g, ' ')
     .trim();
 }
 

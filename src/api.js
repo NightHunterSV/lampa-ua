@@ -20,17 +20,28 @@ function json(data, status = 200, extra = {}) {
   });
 }
 
+// placeholders some TMDB proxies return instead of a title
+const JUNK_TITLE = /^(фильм не найден|фільм не знайдено|film not found|movie not found|not found)$/i;
+
+// "HUNTER×HUNTER" -> "HUNTER × HUNTER": sites' search treats the glued form as one word
+function tidyTitle(t) {
+  t = String(t || '').trim();
+  if (JUNK_TITLE.test(t)) return '';
+  return t.replace(/\s*[×✕]\s*/g, ' × ');
+}
+
 export function metaFromParams(p) {
   const alt = p.get('alt_titles');
+  const original = tidyTitle(p.get('original_title'));
   return {
-    title: p.get('title') || '',
-    original_title: p.get('original_title') || '',
+    title: tidyTitle(p.get('title')) || original,
+    original_title: original,
     year: p.get('year') ? +p.get('year') : undefined,
     type: p.get('type') === 'tv' ? 'tv' : 'movie',
     tmdb_id: p.get('tmdb_id') || undefined,
     imdb_id: p.get('imdb_id') || undefined,
     is_anime: p.get('is_anime') === '1' || p.get('is_anime') === 'true',
-    alt_titles: alt ? alt.split('|').filter(Boolean) : [],
+    alt_titles: alt ? alt.split('|').map(tidyTitle).filter(Boolean) : [],
   };
 }
 
