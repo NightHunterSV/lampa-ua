@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.5.0';
+  var VERSION = '0.5.1';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -20,7 +20,8 @@
   }
   var STORAGE_API = 'ua_online_api';
   function api() {
-    var custom = (Lampa.Storage.get(STORAGE_API, '') || '').replace(/\/+$/, '');
+    var custom = String(Lampa.Storage.get(STORAGE_API, '') || '').replace(/\/+$/, '');
+    if (!/^https?:\/\//.test(custom)) custom = '';
     return custom || API;
   }
 
@@ -398,6 +399,160 @@
     });
   }
 
+  // ---------- diagnostics ----------
+  // Settings → «Надіслати діагностику»: a report without tokens, passwords or e-mails goes to
+  // the plugin server, the TV shows a short code to pass on. Kept there for 7 days.
+  var diagBuf = [];
+  function diagLog(msg) {
+    try {
+      diagBuf.push(new Date().toISOString().slice(11, 19) + ' ' + String(msg).slice(0, 300));
+      if (diagBuf.length > 60) diagBuf.shift();
+    } catch (e) {}
+  }
+  try {
+    window.addEventListener('error', function (e) {
+      diagLog('window error: ' + (e && e.message) + ' @ ' + String((e && e.filename) || '').split('?')[0] + ':' + (e && e.lineno));
+    });
+  } catch (e) {}
+
+  // removes anything that may be a secret: query strings, long tokens, e-mails, key=value secrets
+  function redact(v) {
+    return String(v === undefined ? '' : v)
+      .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>')
+      .replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, '<ip>')
+      .replace(/\b([0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}\b/gi, '<ip>')
+      .replace(/(token|key|pass(word)?|secret|uid|auth|account|email|login|code|hash|sign)(["']?\s*[:=]\s*["']?)[^&"'\s,}]+/gi, '$1$2<hidden>')
+      .replace(/\?[^\s"']*/g, '?…')
+      .replace(/[A-Za-z0-9_\-]{24,}/g, '<long>')
+      .slice(0, 400);
+  }
+
+  var DIAG_KEYS = [
+    'player', 'player_torrent', 'player_iptv', 'player_launch_trailers', 'video_quality_default', 'player_hls_method',
+    'language', 'tmdb_lang', 'source', 'interface_size', 'light_version', 'card_interfice_type', 'card_interfice_poster',
+    'interface_type', 'glass_style', 'animation', 'background', 'subtitles_start', 'subtitles_lang', 'subtitles_size',
+    'subtitles_stroke', 'subtitles_backdrop', 'audio_lang', 'player_normalization', 'player_timecode', 'account_use',
+    'protocol', 'proxy_tmdb', 'proxy_other', 'parser_use', 'torrserver_use', 'start_page',
+    'ua_online_api', 'ua_online_proxy', 'ua_online_device',
+  ];
+
+  function diagCollect(cb) {
+    // anonymous random id: tells several TVs of one viewer apart, says nothing about the owner
+    var did = Lampa.Storage.get('ua_online_diag_id', '');
+    if (!did) {
+      did = Math.random().toString(36).slice(2, 8);
+      Lampa.Storage.set('ua_online_diag_id', did);
+    }
+    var r = { plugin: VERSION, device: did, at: new Date().toISOString(), checks: {} };
+    try {
+      r.lampa = (Lampa.Manifest && Lampa.Manifest.app_version) || '';
+      r.platform = (Lampa.Platform && Lampa.Platform.get && Lampa.Platform.get()) || '';
+      r.ua = navigator.userAgent;
+      r.screen = window.innerWidth + 'x' + window.innerHeight;
+      r.origin = location.protocol + '//' + location.host;
+    } catch (e) {}
+    r.settings = {};
+    // straight from localStorage: Lampa.Storage.get(key, default) remembers the default as the value
+    DIAG_KEYS.forEach(function (k) {
+      try {
+        var v = window.localStorage.getItem(k);
+        if (v !== null) r.settings[k] = redact(v);
+      } catch (e) {}
+    });
+    try {
+      var pl = JSON.parse(window.localStorage.getItem('plugins') || '[]');
+      r.plugins = (pl || []).map(function (p) {
+        return { url: redact(p.url), status: p.status, name: redact(p.name || '') };
+      });
+    } catch (e) {
+      r.plugins = 'error: ' + e.message;
+    }
+    var f = fxAuth();
+    r.accounts = { filmix: f ? (f.pro ? 'linked, PRO' : 'linked') : 'no', uafix: Lampa.Storage.get(UAFIX_KEY, '') ? 'yes' : 'no' };
+    r.log = diagBuf.slice();
+    try {
+      var c = Lampa.Console && Lampa.Console['export'] && Lampa.Console['export']();
+      if (c) {
+        r.console = {};
+        Object.keys(c).forEach(function (name) {
+          if (!/error|warn|ua|онлайн|player|plugin|network|request/i.test(name) || /socket|account|sync/i.test(name)) return;
+          r.console[name] = (c[name] || []).slice(0, 25).map(function (x) {
+            return new Date(x.time).toISOString().slice(11, 19) + ' ' + redact(typeof x.message === 'string' ? x.message : JSON.stringify(x.message));
+          });
+        });
+      }
+    } catch (e) {}
+    var left = 3;
+    function step() {
+      if (--left === 0) cb(r);
+    }
+    detectDevice(function (d) {
+      r.checks.device_requests = d;
+      if (!d) {
+        r.checks.uafix = 'skipped (no device requests)';
+        return step();
+      }
+      deviceRequest('https://uafix.net/', null, function (st, text) {
+        r.checks.uafix = 'HTTP ' + st + (st ? (uafixLoggedIn(text) ? ', logged in' : ', guest') : '');
+        step();
+      });
+    });
+    if (f) {
+      apiPost('/api/filmix/check', {}, { auth: { filmix: { token: f.token, dev: f.dev } } }, function (j) {
+        r.checks.filmix = j && j.linked ? 'linked' + (j.pro ? ', PRO' : '') : 'not linked: ' + redact(JSON.stringify(j));
+        step();
+      }, function (e) {
+        r.checks.filmix = 'error ' + e;
+        step();
+      });
+    } else step();
+    var t0 = Date.now();
+    var x = new XMLHttpRequest();
+    try {
+      x.open('GET', api() + '/api/health', true);
+      x.timeout = 10000;
+      x.onload = function () {
+        r.checks.api = 'HTTP ' + x.status + ' ' + (Date.now() - t0) + 'ms';
+        step();
+      };
+      x.onerror = x.ontimeout = function () {
+        r.checks.api = 'failed';
+        step();
+      };
+      x.send();
+    } catch (e) {
+      r.checks.api = 'error ' + e.message;
+      step();
+    }
+  }
+
+  function diagSend() {
+    Lampa.Noty.show('Збираю діагностику…');
+    diagCollect(function (report) {
+      apiPost('/api/diag', {}, report, function (j) {
+        if (!j || !j.id) return Lampa.Noty.show('Не вдалося надіслати: ' + ((j && j.error) || 'помилка сервера'));
+        var body = $(
+          '<div class="ua-fx-link">' +
+            '<div>Діагностику надіслано. Передайте цей код автору плагіна:</div>' +
+            '<div class="ua-fx-link__code">' + j.id + '</div>' +
+            '<div class="ua-fx-link__status">Без токенів, паролів і пошти. Зберігається 7 днів.</div>' +
+          '</div>'
+        );
+        Lampa.Modal.open({
+          title: 'Діагностика',
+          html: body,
+          size: 'small',
+          onBack: function () {
+            Lampa.Modal.close();
+            Lampa.Controller.toggle('settings_component');
+          },
+        });
+      }, function () {
+        Lampa.Noty.show('Сервер плагіна недоступний');
+      });
+    });
+  }
+
   // Calls the API; while it answers {need:[{url}]}, fetch those pages on the device and retry.
   // pick(json) returns the object that may carry `need` (find: results[0], resolve: json).
   function relayCall(path, params, pick, ok, fail) {
@@ -416,7 +571,10 @@
         function (json) {
           var r = pick(json) || {};
           if (!r.need || !r.need.length) return ok(json);
-          if (round >= 8 || !params.device) return fail('relay');
+          if (round >= 8 || !params.device) {
+            diagLog('relay stopped: ' + path + ' ' + params.source + ' round ' + round + ' device ' + !!params.device);
+            return fail('relay');
+          }
           var left = r.need.length;
           r.need.forEach(function (n) {
             deviceRequest(n.url, null, function (status, text) {
@@ -614,6 +772,7 @@
       if (destroyed) return;
       pending--;
       results[src.id] = r;
+      if (r && r.error) diagLog('source ' + src.id + ' (' + (meta && meta.title) + '): ' + r.error);
       if (
         !state.source ||
         (!touched && src.id === saved.source && state.source !== src.id && hasContent(src.id)) ||
@@ -1008,8 +1167,12 @@
       });
       resolve(s, function (ok) {
         Lampa.Loading.stop();
-        if (!ok) return Lampa.Noty.show('Не вдалося отримати посилання на відео');
+        if (!ok) {
+          diagLog('resolve failed: ' + state.source + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
+          return Lampa.Noty.show('Не вдалося отримати посилання на відео');
+        }
         var data = toPlayer(s);
+        diagLog('play: ' + state.source + ' · ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : '') + ' · ' + String(data.url).split('?')[0].slice(0, 120));
         var playlist = [];
         if (s.season) {
           list.forEach(function (e) {
@@ -1431,6 +1594,12 @@
         else uafixLogin(refresh);
       }
     );
+    Lampa.SettingsApi.addParam({
+      component: 'ua_online',
+      param: { name: 'ua_online_diag', type: 'button' },
+      field: { name: 'Надіслати діагностику', description: 'Налаштування, плагіни й помилки — без токенів і паролів. Покаже код для розробника' },
+      onChange: diagSend,
+    });
     Lampa.SettingsApi.addParam({
       component: 'ua_online',
       param: { name: 'ua_online_about', type: 'static' },

@@ -11,6 +11,9 @@ import { handleApi } from '../src/api.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LAMPA = path.join(ROOT, 'vendor', 'lampa');
 const PORT = +process.env.PORT || 8787;
+// in-memory stand-in for the Workers KV of diagnostics reports (read key: "local")
+const kv = new Map();
+const memoryKV = { put: async (k, v) => kv.set(k, v), get: async (k) => kv.get(k) || null };
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css',
@@ -42,6 +45,7 @@ http
         const headers = {};
         if (req.headers.range) headers.range = req.headers.range;
         if (req.headers['user-agent']) headers['user-agent'] = req.headers['user-agent'];
+        if (req.headers['x-diag-key']) headers['x-diag-key'] = req.headers['x-diag-key'];
         // read POST body (device relay pages)
         let body;
         if (req.method === 'POST') {
@@ -52,6 +56,8 @@ http
         const r = await handleApi(new Request(url, { method: req.method, headers, body }), {
           RELAY_HOSTS: process.env.RELAY_HOSTS || '',
           DISABLED_SOURCES: process.env.DISABLED_SOURCES || '',
+          DIAG: memoryKV,
+          DIAG_READ_KEY: 'local',
         });
         if (r) {
           res.writeHead(r.status, Object.fromEntries(r.headers));

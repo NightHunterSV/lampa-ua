@@ -233,6 +233,30 @@ export async function handleApi(request, env = {}) {
     }
   }
 
+  // Diagnostics: POST stores a report (sanitized by the plugin) and returns a short code;
+  // reading needs the DIAG_READ_KEY secret.
+  if (url.pathname === '/api/diag' && request.method === 'POST') {
+    if (!env.DIAG) return json({ error: 'diagnostics are off' }, 501);
+    const text = await request.text();
+    if (text.length > 200000) return json({ error: 'too large' }, 413);
+    try {
+      JSON.parse(text);
+    } catch {
+      return json({ error: 'bad json' }, 400);
+    }
+    const ABC = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const bytes = crypto.getRandomValues(new Uint8Array(6));
+    const id = [...bytes].map((b) => ABC[b % ABC.length]).join('');
+    await env.DIAG.put(id, text, { expirationTtl: 7 * 24 * 3600 });
+    return json({ id }, 200, { 'Cache-Control': 'no-store' });
+  }
+  if (url.pathname.startsWith('/api/diag/') && request.method === 'GET') {
+    if (!env.DIAG || !env.DIAG_READ_KEY || request.headers.get('x-diag-key') !== env.DIAG_READ_KEY) return json({ error: 'forbidden' }, 403);
+    const text = await env.DIAG.get(url.pathname.slice(10).toUpperCase());
+    if (!text) return json({ error: 'not found' }, 404);
+    return new Response(text, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+  }
+
   if (url.pathname === '/api/hls') return proxyHls(request, url);
 
   if (url.pathname === '/api/health') return json({ ok: true, sources: sources.length });

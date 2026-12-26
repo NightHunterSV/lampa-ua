@@ -4,3 +4,4 @@ vendor/
 test/out/
 .dev.vars
 build/
+.diag-key

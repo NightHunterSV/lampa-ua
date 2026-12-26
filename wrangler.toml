@@ -13,3 +13,8 @@ fallthrough = true
 # viewer's device (TV / Android Lampa apps) and sent to the Worker for parsing ("device relay").
 RELAY_HOSTS = "uafix.net,ashdi.vip,api.datavex.ws"
 DISABLED_SOURCES = ""
+
+# diagnostics reports from the plugin settings (sanitized on the device), kept 7 days
+[[kv_namespaces]]
+binding = "DIAG"
+id = "ca3a78f5fc484b358d181e3fa090b040"
