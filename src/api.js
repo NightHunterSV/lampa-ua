@@ -107,10 +107,14 @@ async function readBody(request) {
 }
 
 // Device relay state; null when relay is off.
-function relayFrom(body, hosts, deviceOk) {
+function relayFrom(body, hosts, deviceOk, allowHeaders = false) {
   if (!hosts.length || !deviceOk) return null;
   const pages = body.pages && typeof body.pages === 'object' ? body.pages : {};
-  return { hosts, pages, need: [] };
+  return { hosts, pages, need: [], allowHeaders: !!allowHeaders };
+}
+
+function headerRelayHosts(list) {
+  return list.filter((s) => s.relayHeaders).flatMap((s) => s.hosts || []);
 }
 
 function authFrom(body) {
@@ -204,7 +208,10 @@ export async function handleApi(request, env = {}) {
     const list = sources.filter((s) => (only ? s.id === only : applicable(s, meta)));
     if (only && !list.length) return json({ error: 'unknown source' }, 404);
     const body = await readBody(request);
-    const relay = relayFrom(body, relayHosts(env), url.searchParams.get('device') === '1');
+    const deviceOk = url.searchParams.get('device') === '1';
+    const allowHeaders = deviceOk && url.searchParams.get('device_headers') === '1';
+    const rh = allowHeaders ? [...new Set([...relayHosts(env), ...headerRelayHosts(sources)])] : relayHosts(env);
+    const relay = relayFrom(body, rh, deviceOk, allowHeaders);
     const auth = authFrom(body);
     const personal = list.some((s) => s.auth && auth[s.auth]);
     const clientUA = (request.headers.get('user-agent') || '').slice(0, 400);
@@ -235,7 +242,10 @@ export async function handleApi(request, env = {}) {
     const link = url.searchParams.get('link');
     if (!src || !src.resolve || !link) return json({ error: 'bad request' }, 400);
     const body = await readBody(request);
-    const relay = relayFrom(body, relayHosts(env), url.searchParams.get('device') === '1');
+    const deviceOk = url.searchParams.get('device') === '1';
+    const allowHeaders = deviceOk && url.searchParams.get('device_headers') === '1';
+    const rh = allowHeaders ? [...new Set([...relayHosts(env), ...headerRelayHosts(sources)])] : relayHosts(env);
+    const relay = relayFrom(body, rh, deviceOk, allowHeaders);
     try {
       const streams = await src.resolve(link, createContext({ timeout: 10000, relay, auth: authFrom(body) }));
       if (relay && relay.need.length) return json({ need: relay.need }, 200, { 'Cache-Control': 'no-store' });
@@ -250,7 +260,11 @@ export async function handleApi(request, env = {}) {
   // https can't call it directly). Nothing is stored here.
   if (url.pathname === '/api/filmix/link' || url.pathname === '/api/filmix/check') {
     const body = await readBody(request);
-    const ctx = createContext({ timeout: 10000 });
+    const deviceOk = url.searchParams.get('device') === '1';
+    const allowHeaders = deviceOk && url.searchParams.get('device_headers') === '1';
+    const filmixSrc = sources.find((s) => s.id === 'filmix');
+    const relay = allowHeaders && filmixSrc ? relayFrom(body, filmixSrc.hosts || [], true, true) : null;
+    const ctx = createContext({ timeout: 10000, relay });
     try {
       if (url.pathname === '/api/filmix/link') {
         const dev = typeof body.dev === 'string' && /^[a-z0-9]{8,32}$/i.test(body.dev) ? body.dev : null;
@@ -261,6 +275,7 @@ export async function handleApi(request, env = {}) {
       if (!auth || !auth.token) return json({ error: 'token required' }, 400);
       return json(await filmixCheck(ctx, auth), 200, { 'Cache-Control': 'no-store' });
     } catch (e) {
+      if (relay && relay.need.length) return json({ need: relay.need }, 200, { 'Cache-Control': 'no-store' });
       return json({ error: String(e.message || e) }, 502);
     }
   }

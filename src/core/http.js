@@ -75,7 +75,16 @@ export function createContext({ timeout = 10000, log = () => {}, relay = null, c
         if (status >= 400 && status !== 404) throw new Error(`HTTP ${status} for ${url}`);
         return { status, url, text };
       }
-      if (!relay.need.some((n) => n.url === key)) relay.need.push({ url: key, referer });
+      if (!relay.need.some((n) => n.url === key)) {
+        const need = { url: key };
+        if (referer) need.referer = referer;
+        // only headers that describe us honestly (filmix: our own User-Agent); never Referer/Origin/Cookie
+        if (relay.allowHeaders && headers) {
+          const safe = Object.fromEntries(Object.entries(headers).filter(([k, v]) => /^(user-agent|accept)$/i.test(k) && typeof v === 'string'));
+          if (Object.keys(safe).length) need.headers = safe;
+        }
+        relay.need.push(need);
+      }
       throw new NeedFetchError(key);
     }
     const h = {

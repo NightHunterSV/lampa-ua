@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.5';
+  var VERSION = '0.6.6';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -235,10 +235,23 @@
 
   // Loads a page on the device. cb(status, text); status 0 = network error.
   // Cookies go along (withCredentials), so a UAFlix login made in the settings applies.
-  function deviceRequest(url, post, cb) {
+  function deviceRequest(url, post, cb, headers) {
     if (isAndroid()) {
       var net = new Lampa.Reguest();
       net.timeout(15000);
+      var reqParams = { dataType: 'text' };
+      // only what describes us honestly: never Referer, Origin, Cookie or X-Requested-With from the server
+      if (headers) {
+        var safe = {};
+        var any = false;
+        for (var hk in headers) {
+          if (Object.prototype.hasOwnProperty.call(headers, hk) && /^(user-agent|accept)$/i.test(hk) && typeof headers[hk] === 'string') {
+            safe[hk] = headers[hk];
+            any = true;
+          }
+        }
+        if (any) reqParams.headers = safe;
+      }
       net['native'](
         url,
         function (str) {
@@ -249,7 +262,7 @@
           cb(code, (a && a.responseText) || '');
         },
         post || false,
-        { dataType: 'text' }
+        reqParams
       );
       return;
     }
@@ -379,7 +392,7 @@
 
   function fxLink(onChange) {
     var dev = fxDev();
-    apiPost('/api/filmix/link', {}, { dev: dev }, function (j) {
+    relayCall('/api/filmix/link', {}, function (j) { return j; }, function (j) {
       if (!j || !j.code || !j.token) return Lampa.Noty.show('Filmix: ' + ((j && j.error) || 'не вдалося отримати код'));
       var closed = false;
       var timer;
@@ -401,7 +414,7 @@
       var started = Date.now();
       (function poll() {
         if (closed) return;
-        apiPost('/api/filmix/check', {}, { auth: { filmix: { token: j.token, dev: dev } } }, function (r) {
+        relayCall('/api/filmix/check', {}, function (r) { return r; }, function (r) {
           if (closed) return;
           if (r && r.linked) {
             Lampa.Storage.set(FX_KEY, { token: j.token, dev: dev, login: r.login || '', pro: !!r.pro });
@@ -417,11 +430,11 @@
           timer = setTimeout(poll, 5000);
         }, function () {
           timer = setTimeout(poll, 8000);
-        });
+        }, { auth: { filmix: { token: j.token, dev: dev } } });
       })();
     }, function () {
       Lampa.Noty.show('Filmix: сервер плагіна недоступний');
-    });
+    }, { dev: dev });
   }
 
   // UAFlix: some pages are for registered users. The device signs in itself (the site blocks
@@ -578,13 +591,13 @@
       });
     });
     if (f) {
-      apiPost('/api/filmix/check', {}, { auth: { filmix: { token: f.token, dev: f.dev } } }, function (j) {
+      relayCall('/api/filmix/check', {}, function (j) { return j; }, function (j) {
         r.checks.filmix = j && j.linked ? 'linked' + (j.pro ? ', PRO' : '') : 'not linked: ' + redact(JSON.stringify(j));
         step();
       }, function (e) {
         r.checks.filmix = 'error ' + e;
         step();
-      });
+      }, { auth: { filmix: { token: f.token, dev: f.dev } } });
     } else step();
     var t0 = Date.now();
     var x = new XMLHttpRequest();
@@ -635,19 +648,25 @@
 
   // Calls the API; while it answers {need:[{url}]}, fetch those pages on the device and retry.
   // pick(json) returns the object that may carry `need` (find: results[0], resolve: json).
-  function relayCall(path, params, pick, ok, fail) {
+  function relayCall(path, params, pick, ok, fail, extraBody) {
     var pages = {};
     var round = 0;
     detectDevice(function (device) {
       if (device) params.device = 1;
+      // Android native requests can pass custom headers (e.g. honest User-Agent for Filmix)
+      if (device && isAndroid()) params.device_headers = 1;
       step();
     });
     function step() {
       round++;
+      var body = { pages: pages, auth: authBody() };
+      if (extraBody) {
+        for (var k in extraBody) if (Object.prototype.hasOwnProperty.call(extraBody, k)) body[k] = extraBody[k];
+      }
       apiPost(
         path,
         params,
-        { pages: pages, auth: authBody() },
+        body,
         function (json) {
           var r = pick(json) || {};
           if (!r.need || !r.need.length) return ok(json);
@@ -661,7 +680,7 @@
               // errors go to the server too: it skips that page instead of failing the source
               pages[n.url] = status >= 200 && status < 400 && text ? text : { status: status, text: text || '' };
               if (--left === 0) step();
-            });
+            }, n.headers);
           });
         },
         fail
@@ -942,8 +961,24 @@
     function current() {
       if (allMode()) {
         var all = [];
+        var seenFile = {};
+        var perLabel = {};
         sourcesList.forEach(function (src) {
-          if (hasContent(src.id)) all = all.concat(streamsOf(results[src.id].content));
+          if (!hasContent(src.id)) return;
+          streamsOf(results[src.id].content).forEach(function (x) {
+            // the same video from several sources (KinoUkr, KinoTron, Klon UA share ashdi files): one row,
+            // under the source higher in the list
+            var f = fileKey(x);
+            if (f) {
+              if (seenFile[f]) return;
+              seenFile[f] = 1;
+            }
+            // two rows of one source with the same voice: «Klon UA», «Klon UA · 2»
+            var lk = src.id + '|' + voiceOf(x);
+            perLabel[lk] = (perLabel[lk] || 0) + 1;
+            x._n = perLabel[lk] > 1 ? perLabel[lk] : 0;
+            all.push(x);
+          });
         });
         if (!all.length) return null;
         // Ukrainian first, otherwise in source order
@@ -965,7 +1000,12 @@
 
     // what identifies a movie row between visits: source + voice
     function rowKey(s) {
-      return (s._src || '') + '|' + voiceOf(s);
+      return (s._src || '') + '|' + voiceOf(s) + (s._n ? '|' + s._n : '');
+    }
+
+    function fileKey(s) {
+      var f = s.file || s.link || '';
+      return String(f).replace(/^https?:/, '').split('?')[0];
     }
 
     function voiceOf(s) {
@@ -1041,7 +1081,10 @@
     // TMDB episode names / stills / runtime for the season (Ukrainian where available)
     function loadSeasonInfo(season, cb) {
       if (!season || meta.type !== 'tv' || !movie.id || episodesInfo[season]) return cb();
-      if (movie.source && movie.source !== 'tmdb' && movie.source !== 'cub') return cb();
+      if (movie.source && movie.source !== 'tmdb' && movie.source !== 'cub') {
+        episodesInfo[season] = {};
+        return cb();
+      }
       var net = new Lampa.Reguest();
       net.timeout(7000);
       net.silent(
@@ -1234,6 +1277,7 @@
         // generic voice ("UAFlix" on UAFlix): the source name alone
         if (name.toLowerCase() === sn.toLowerCase() || name === 'Українська') name = sn;
         else info.push(sn);
+        if (s._n) name += ' · ' + s._n;
       }
       if (s.season) {
         if (ep && ep.runtime) info.push(fmtMinutes(ep.runtime));
@@ -1366,6 +1410,7 @@
       if (audio === 'orig' && /^(субтитри|subtitles?|subs?)$/i.test(name)) name = 'Оригінал';
       var parts = [sn];
       if (name.toLowerCase() !== sn.toLowerCase() && name !== 'Українська') parts.push(name);
+      if (s._n) parts.push(String(s._n));
       if (audio !== 'ua') {
         if (!/рос\.|оригінал/i.test(name)) parts.push(audio === 'ru' ? 'рос. озвучка' : 'оригінал');
         var langs = subLangs(s.subtitles);

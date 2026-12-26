@@ -30,34 +30,46 @@ function searchLinks(site, html, max) {
 }
 
 export function pageInfo(html) {
-  const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1];
-  let title = h1 ? stripTags(h1) : '';
-  title = title.replace(/\s*(дивитись|дивитися|онлайн|смотреть)[\s\S]*$/i, '').trim();
+  const h1Raw = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1];
+  const h1Text = h1Raw ? stripTags(h1Raw) : '';
+  let title = h1Text.replace(/\s*(дивитись|дивитися|онлайн|смотреть)[\s\S]*$/i, '').trim();
   title = title.replace(/\s*\((?:19|20)\d\d\)\s*$/, '');
   const og = (html.match(/<meta property="og:title" content="([^"]+)"/i) || [])[1];
   if (!title && og) title = decodeEntities(og).split(/\s*[|»(]/)[0].trim();
   let orig =
-    (html.match(/class="[^"]*(?:foriginal|original[-_]?title|orig[-_]?title|infocontent|original)[^"]*"[^>]*>([\s\S]*?)<\//i) ||
+    (html.match(/class="[^"]*(?:foriginal|original[-_]?title|orig[-_]?title|original[-_]?name|infocontent|original)[^"]*"[^>]*>([\s\S]*?)<\//i) ||
       [])[1] || '';
   orig = stripTags(orig).replace(/^(оригінальна назва|original)\s*:?\s*/i, '');
+  // prefer the title's own year over nav/menu links (e.g. /year/2026/, /films-2027/)
+  const h1Year = (h1Text.match(/\((19\d\d|20\d\d)\)\s*$/) || [])[1];
   const ym =
-    html.match(/\/(?:year|xfsearch\/year|films-|serials-)\/?(19\d\d|20\d\d)\b/) ||
-    html.match(/(?:Рік|Год|Year)[^<]{0,20}<\/?[^>]*>\s*(?:<[^>]+>\s*)*(19\d\d|20\d\d)/i) ||
-    html.match(/(?:Рік|Год)[^0-9]{0,40}(19\d\d|20\d\d)/i);
+    (h1Year && [null, h1Year]) ||
+    html.match(/(?:Рік|Год|Year)\s*:[^<]{0,20}<\/?[^>]*>\s*(?:<[^>]+>\s*)*(19\d\d|20\d\d)/i) ||
+    html.match(/(?:Рік|Год|Year)\s*:[^0-9]{0,40}(19\d\d|20\d\d)/i);
   let year = ym ? +ym[1] : undefined;
   // JSON-LD (some templates): name / alternateName / dateCreated
   const ld = (html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/i) || [])[1];
   if (ld) {
     const n = (ld.match(/"(?:Movie|TVSeries)"[\s\S]{0,400}?"name":"([^"]+)"/) || [])[1];
-    const alt = (ld.match(/"alternateName":"([^"]+)"/) || [])[1];
-    const dc = (ld.match(/"(?:dateCreated|datePublished|copyrightYear)":"?(\d{4})/) || [])[1];
+    const alt = (ld.match(/"(?:alternateName|alternativeHeadline)":"([^"]+)"/) || [])[1];
+    const dc = (ld.match(/"(?:copyrightYear|dateCreated|datePublished)":"?(\d{4})/) || [])[1];
     if (!title && n) title = decodeEntities(n);
     if (!orig && alt) orig = decodeEntities(alt);
     if (!year && dc) year = +dc;
   }
   if (!year) {
+    const loose =
+      html.match(/(?:Рік|Год)[^<]{0,20}<\/?[^>]*>\s*(?:<[^>]+>\s*)*(19\d\d|20\d\d)/i) ||
+      html.match(/(?:Рік|Год)[^0-9]{0,40}(19\d\d|20\d\d)/i);
+    if (loose) year = +loose[1];
+  }
+  if (!year) {
     const b = html.match(/badge-danger[^>]*>\s*(19\d\d|20\d\d)\s*</);
     if (b) year = +b[1];
+  }
+  if (!year) {
+    const u = html.match(/\/(?:year|xfsearch\/year|films-|serials-)\/?(19\d\d|20\d\d)\b/);
+    if (u) year = +u[1];
   }
   return { title, original_title: orig || undefined, year };
 }
@@ -76,7 +88,7 @@ export function playerIframes(html) {
   return list;
 }
 
-// cfg: { id, name, site, hosts, types, animeOnly, searchPost, voice }
+// cfg: { id, name, site, hosts, types, animeOnly, searchPost, searchPath, voice, noReferer }
 export function dleSource(cfg) {
   const site = cfg.site;
   async function search(ctx, q) {
@@ -117,7 +129,7 @@ export function dleSource(cfg) {
           let streams = [];
           for (const u of ifr.slice(0, 4)) {
             const label = decodeURIComponent((u.match(/[?&]transl=([^&]+)/) || [])[1] || '').replace(/\+/g, ' ').trim();
-            const got = await extractPlayer(ctx, u, { referer: site + '/', voice: label || cfg.voice || cfg.name }).catch((e) => {
+            const got = await extractPlayer(ctx, u, { referer: cfg.noReferer ? undefined : site + '/', voice: label || cfg.voice || cfg.name }).catch((e) => {
               if (e && e.code === 'NEED_FETCH') throw e;
               return [];
             });

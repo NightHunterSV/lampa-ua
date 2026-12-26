@@ -10,7 +10,7 @@ const UA_RE = /ukr|укр|україн|украин|так\s?треба|dniprofi
 const QUALITY_TAG = /^(\d{3,4}p?\+?|4k|uhd|sdr|hdr10\+?|hdr|hevc|ac3|dolby.*|\+ua|ukr|rus|eng)$/i;
 
 // the API leaves the links out for browser User-Agents; we name ourselves honestly
-const HEADERS = { 'User-Agent': 'UA-Online-Lampa/0.5', Accept: 'application/json' };
+const HEADERS = { 'User-Agent': 'UA-Online-Lampa/0.6.6', Accept: 'application/json' };
 
 const profiles = new Map(); // token -> {pro, t}
 
@@ -30,6 +30,7 @@ async function api(ctx, auth, path) {
       if (r.status === 404) throw new Error('filmix 404: ' + path.split('?')[0]);
       return JSON.parse(r.text);
     } catch (e) {
+      if (e && e.code === 'NEED_FETCH') throw e;
       err = e;
     }
   }
@@ -60,7 +61,9 @@ async function isPro(ctx, auth) {
     const p = await api(ctx, auth, 'user_profile');
     const u = (p && (p.user_data || p)) || {};
     pro = !!(u.is_pro || u.is_pro_plus);
-  } catch {}
+  } catch (e) {
+    if (e && e.code === 'NEED_FETCH') return false;
+  }
   profiles.set(auth.token, { pro, t: Date.now() });
   if (profiles.size > 200) profiles.delete(profiles.keys().next().value);
   return pro;
@@ -134,6 +137,7 @@ export default {
   hosts: ['filmixapp.cyou', 'filmixapp.vip'],
   types: ['movie', 'tv'],
   auth: 'filmix',
+  relayHeaders: true,
 
   async find(meta, ctx) {
     const auth = ctx.auth && ctx.auth.filmix;

@@ -11,9 +11,10 @@ import bambooua from './bambooua.js';
 import collaps from './collaps.js';
 import kinostrain from './kinostrain.js';
 import uafilm from './uafilm.js';
+import klonua from './klonua.js';
 import kinoukr from './kinoukr.js';
 import filmix from './filmix.js';
 
-export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, kinoukr, filmix, kinotron, uani, animeon, animeua, bambooua];
+export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, klonua, kinoukr, filmix, kinotron, uani, animeon, animeua, bambooua];
 // collaps: off since 2026-12 — api.datavex.ws/embed answers 422 to every direct request
 export const disabled = [collaps];
