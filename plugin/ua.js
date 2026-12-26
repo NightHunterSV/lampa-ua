@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.4';
+  var VERSION = '0.6.5';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -742,6 +742,8 @@
     var last = null;
     var lastHead = null; // filter button to return to from the list
     var lastCard = null; // card to return to from the filters
+    var lastPlayed = null;
+    var playList = null; // the list the player's playlist was built from // the item playing / played last (also when switched inside the player)
     var destroyed = false;
     // state of the open screen for diagnostics / remote debugging (no tokens)
     window.ua_online_state = function () {
@@ -875,6 +877,15 @@
       return 999;
     }
 
+    // which source to open first: one with Ukrainian voice-over before one with subtitles only, then list order
+    function srcRank(id) {
+      var r = results[id];
+      var dub = r && r.content && (r.content.streams || []).some(function (x) {
+        return audioKind(x.voice) === 'ua';
+      });
+      return srcIndex(id) + (dub ? 0 : 1000);
+    }
+
     function savedSourcePending() {
       if (!saved.source) return false;
       for (var i = 0; i < sourcesList.length; i++) if (sourcesList[i].id === saved.source) return !results[saved.source];
@@ -902,17 +913,15 @@
         !state.source ||
         (!touched && src.id === saved.source && state.source !== src.id && hasContent(src.id)) ||
         // a source higher in the list answered later: prefer it until the viewer touches anything
-        (!touched && !hasContent(saved.source) && hasContent(src.id) && srcIndex(src.id) < srcIndex(state.source))
+        (!touched && !hasContent(saved.source) && hasContent(src.id) && srcRank(src.id) < srcRank(state.source))
       ) {
         // wait a little for the source the viewer used last time
         if (savedSourcePending()) return drawHead();
         var pick = hasContent(saved.source) ? saved.source : null;
         if (!pick) {
           for (var i = 0; i < sourcesList.length; i++) {
-            if (hasContent(sourcesList[i].id)) {
-              pick = sourcesList[i].id;
-              break;
-            }
+            var id = sourcesList[i].id;
+            if (hasContent(id) && (!pick || srcRank(id) < srcRank(pick))) pick = id;
           }
         }
         if (pick && pick !== state.source) {
@@ -1007,7 +1016,11 @@
       state.season = seasons.length ? seasons[0] : null;
       if (sameSource && seasons.indexOf(saved.season) >= 0) state.season = saved.season;
       var voices = voicesOf(c, state.season);
-      state.voice = voices.length ? voices[0] : null;
+      // a voice-over first, subtitles-only tracks after it
+      var dubbed = voices.filter(function (v) {
+        return audioKind(v) === 'ua';
+      });
+      state.voice = dubbed.length ? dubbed[0] : voices.length ? voices[0] : null;
       if (useSaved && saved.voice && voices.indexOf(saved.voice) >= 0) state.voice = saved.voice;
     }
 
@@ -1149,6 +1162,9 @@
           // movies: the row watched last time (source + voice; older saves: the voice only)
           for (var v = 0; v < items.length; v++) if (rowKey(items[v]) === saved.voice || (voiceOf(items[v]) === saved.voice && saved.source === items[v]._src)) resume = v;
         }
+        // back from the player: the item played last (next one if it was finished)
+        var lp = lastPlayed ? items.indexOf(lastPlayed) : -1;
+        if (lp >= 0) resume = viewOf(items[lp]).percent >= 90 && lp + 1 < items.length && items[lp].season ? lp + 1 : lp;
         if (focused) for (var k = 0; k < items.length; k++) if (items[k] === focused) resume = k;
         grid.toggleClass('ua-online__grid--rows', !state.season);
         items.forEach(function (s, i) {
@@ -1159,6 +1175,10 @@
         });
         if (!items.length) message('Порожньо');
         loadImagesAround(resume < 0 ? 0 : resume);
+        // a movie already playing: sources that answered later join its playlist
+        try {
+          if (allMode() && Lampa.Player.opened() && lastPlayed && items.indexOf(lastPlayed) >= 0) Lampa.Player.playlist(items.map(toPlayer));
+        } catch (e) {}
       }
       if (Lampa.Activity.active() && Lampa.Activity.active().activity === self.activity) self.start();
       if (last) scroll.update($(last), true);
@@ -1338,13 +1358,26 @@
       return c;
     }
 
+    // a movie row as one line, the same words as its card: «KinoStrain · Оригінал · субтитри: укр»
+    function rowLabel(s) {
+      var sn = srcName(s._src);
+      var name = voiceOf(s);
+      var audio = audioKind(s.voice);
+      if (audio === 'orig' && /^(субтитри|subtitles?|subs?)$/i.test(name)) name = 'Оригінал';
+      var parts = [sn];
+      if (name.toLowerCase() !== sn.toLowerCase() && name !== 'Українська') parts.push(name);
+      if (audio !== 'ua') {
+        if (!/рос\.|оригінал/i.test(name)) parts.push(audio === 'ru' ? 'рос. озвучка' : 'оригінал');
+        var langs = subLangs(s.subtitles);
+        if (s.subtitles && s.subtitles.length) parts.push(langs ? 'субтитри: ' + langs : 'субтитри');
+      }
+      return parts.join(' · ');
+    }
+
     function itemTitle(s) {
       if (s.season) return meta.title + ' / S' + s.season + 'E' + s.episode + (s.voice ? ' · ' + s.voice : '');
       // movies in the all-sources list: the playlist shows each row as «source · voice»
-      if (allMode() && s._src) {
-        var v = voiceOf(s);
-        return srcName(s._src) + (v !== srcName(s._src) && v !== 'Українська' ? ' · ' + v : '');
-      }
+      if (allMode() && s._src) return rowLabel(s);
       return meta.title + (s.voice ? ' · ' + s.voice : '');
     }
 
@@ -1365,14 +1398,15 @@
         data.url = function (call) {
           resolve(s, function (ok) {
             if (!ok) {
-              diagLog('resolve failed (playlist): ' + (s._src || state.source) + ' ' + (s.voice || ''));
+              diagLog('resolve failed (playlist): ' + (s._src || state.source) + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
+              Lampa.Noty.show('Не вдалося отримати посилання на відео');
+              lastPlayed = s; // back in the list: on the item that failed
+              // Lampa stays in «loading» and ignores other lazy items until the player is closed:
+              // close it, the list shows where we were
               try {
-                Lampa.Player.loading && Lampa.Player.loading(false);
+                Lampa.Player.close();
               } catch (e) {}
-              data.url = function () {
-                Lampa.Noty.show('Не вдалося отримати посилання на відео');
-              };
-              return Lampa.Noty.show('Не вдалося отримати посилання на відео');
+              return;
             }
             fillItem(data, s);
             call();
@@ -1382,6 +1416,12 @@
       // after the player switches to this item: remember it like a pick in the list
       data.callback = function () {
         touched = true;
+        lastPlayed = s;
+        // switched inside the player: get the next episodes ready too
+        if (s.season && playList) {
+          var at = playList.indexOf(s);
+          if (at >= 0) backgroundResolve(playList.slice(at + 1, at + 4));
+        }
         if (!s.season) {
           state.voice = allMode() ? rowKey(s) : voiceOf(s);
           if (allMode() && s._src) state.source = s._src;
@@ -1394,6 +1434,7 @@
 
     function play(s, list) {
       touched = true;
+      lastPlayed = s;
       if (!s.season) {
         state.voice = allMode() ? rowKey(s) : voiceOf(s);
         if (allMode() && s._src) state.source = s._src;
@@ -1412,6 +1453,7 @@
         diagLog('play: ' + (s._src || state.source) + ' · ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : '') + ' · ' + String(data.url).split('?')[0].slice(0, 120));
         // the whole season (or, for a movie, every source and voice): unresolved items resolve when picked
         var playlist = [data];
+        playList = list || null;
         if (s.season || allMode()) {
           playlist = (list || []).map(function (e) {
             return e === s ? data : toPlayer(e);
@@ -1656,6 +1698,10 @@
     // ----- lifecycle -----
     this.start = function () {
       if (Lampa.Activity.active() && Lampa.Activity.active().activity !== this.activity) return;
+      // a late source redraws the list while a movie already plays: never take the controller from the player
+      try {
+        if (Lampa.Player.opened()) return;
+      } catch (e) {}
       Lampa.Background.immediately(Lampa.Utils.cardImgBackground(movie));
       Lampa.Controller.add('content', {
         toggle: function () {
