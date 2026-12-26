@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.0';
+  var VERSION = '0.6.2';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -55,6 +55,24 @@
     if (/(^|[^a-zа-яі])(рус|rus|ru)([^a-zа-яі]|$)|русск|російськ/.test(l)) return false;
     return true;
   }
+  // 'ua' | 'ru' | 'orig' for a voice label
+  function audioKind(voice) {
+    var l = String(voice || '').toLowerCase();
+    if (!isUa(voice)) return 'ru';
+    if (/оригінал|оригинал|original|субтитр|subtitles?\b|(^|[^a-z])subs?([^a-z]|$)/.test(l)) return 'orig';
+    return 'ua';
+  }
+
+  function subLangs(list) {
+    var out = [];
+    (list || []).forEach(function (t) {
+      var l = String((t && (t.language || t.label)) || '').toLowerCase();
+      var name = /^uk|укр|ukr|ua\b/.test(l) ? 'укр' : /^en|англ|eng/.test(l) ? 'англ' : /^ru|рус|rus/.test(l) ? 'рос' : '';
+      if (name && out.indexOf(name) < 0) out.push(name);
+    });
+    return out.join(', ');
+  }
+
   function isAnime(movie) {
     var genres = (movie.genres || []).map(function (g) {
       return g.id;
@@ -773,7 +791,8 @@
         meta = m;
         if (explorer && m.ui) {
           try {
-            if (m.ui.title) html.find('.explorer-card__title').text(m.ui.title).toggleClass('small', m.ui.title.length > 50);
+            // a break opportunity after «×» (МИСЛИВЕЦЬ×МИСЛИВЕЦЬ), long words wrap via CSS
+            if (m.ui.title) html.find('.explorer-card__title').text(m.ui.title.replace(/×/g, '×\u200b')).toggleClass('small', m.ui.title.length > 50);
             if (m.ui.genres.length) html.find('.explorer-card__genres').text(m.ui.genres.slice(0, 3).join(', '));
             if (m.ui.overview) html.find('.explorer-card__descr').text(m.ui.overview);
           } catch (e) {}
@@ -914,12 +933,12 @@
         if (!all.length) return null;
         // Ukrainian first, otherwise in source order
         var ua = all.filter(function (x) {
-          return isUa(x.voice);
+          return audioKind(x.voice) === 'ua';
         });
         return {
           streams: ua.concat(
             all.filter(function (x) {
-              return !isUa(x.voice);
+              return audioKind(x.voice) !== 'ua';
             })
           ),
           sorted: true,
@@ -1195,7 +1214,14 @@
         else if (ep && ep.air_date) info.push(ep.air_date.split('-').reverse().join('.'));
       } else if (movie.runtime) info.push(fmtMinutes(movie.runtime));
       if (s.quality) info.push(Object.keys(s.quality)[0]);
-      if (s.subtitles && s.subtitles.length) info.push('субтитри');
+      // audio language and subtitles only when the voice isn't Ukrainian
+      var audio = audioKind(s.voice);
+      if (audio === 'orig' && /^(субтитри|subtitles?|subs?)$/i.test(name)) name = 'Оригінал';
+      if (audio !== 'ua') {
+        if (!/рос\.|оригінал/i.test(name)) info.push(audio === 'ru' ? 'рос. озвучка' : 'оригінал');
+        var langs = subLangs(s.subtitles);
+        if (s.subtitles && s.subtitles.length) info.push(langs ? 'субтитри: ' + langs : 'субтитри');
+      }
       var view = viewOf(s);
       var percent = Math.max(0, Math.min(100, Math.round(view.percent || 0)));
       var watched = percent >= 90;
@@ -1790,6 +1816,7 @@
       // padding keeps the focus outline of edge cards inside the scroll's clip area
       '.ua-online__grid{display:flex;flex-wrap:wrap;padding:.6em .6em 2em .4em}' +
       '.ua-online--explorer .ua-online__grid{padding-right:1.6em}' +
+      '.ua-online--explorer .explorer-card__title{white-space:normal;word-wrap:break-word;overflow-wrap:break-word;word-break:break-word;overflow:visible;text-overflow:clip}' +
       '.ua-ep{width:25%;padding:.5em;box-sizing:border-box;margin-bottom:.6em}' +
       '.ua-ep__img{position:relative;padding-bottom:56.25%;border-radius:.6em;overflow:hidden;background:rgba(255,255,255,.08)}' +
       '.ua-ep__img>img{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s}' +
