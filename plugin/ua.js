@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.4.0';
+  var VERSION = '0.5.0';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -168,22 +168,45 @@
     }
   }
 
-  function deviceGet(url, ok, fail) {
+  // Loads a page on the device. cb(status, text); status 0 = network error.
+  // Cookies go along (withCredentials), so a UAFlix login made in the settings applies.
+  function deviceRequest(url, post, cb) {
     if (isAndroid()) {
       var net = new Lampa.Reguest();
       net.timeout(15000);
       net['native'](
         url,
         function (str) {
-          ok(typeof str === 'string' ? str : JSON.stringify(str));
+          cb(200, typeof str === 'string' ? str : JSON.stringify(str));
         },
-        function () {
-          fail('native');
+        function (a) {
+          var code = (a && a.status) || 0;
+          cb(code, (a && a.responseText) || '');
         },
-        false,
+        post || false,
         { dataType: 'text' }
       );
-    } else xhrGet(url, ok, fail);
+      return;
+    }
+    try {
+      var x = new XMLHttpRequest();
+      x.open(post ? 'POST' : 'GET', url, true);
+      x.timeout = 15000;
+      x.withCredentials = true;
+      if (post) x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+      x.onload = function () {
+        cb(x.status || 0, x.responseText || '');
+      };
+      x.onerror = function () {
+        cb(0, '');
+      };
+      x.ontimeout = function () {
+        cb(0, '');
+      };
+      x.send(post || null);
+    } catch (e) {
+      cb(0, '');
+    }
   }
 
   function detectDevice(cb) {
@@ -241,6 +264,140 @@
     }
   }
 
+  // ---------- accounts ----------
+  // Filmix: a device linked on filmix.my/consoles; {token, dev, login, pro} stays on this device
+  // and goes to the plugin server with each search (POST body), never in the URL.
+  var FX_KEY = 'ua_online_filmix';
+  var UAFIX_KEY = 'ua_online_uafix_user';
+
+  function fxAuth() {
+    var a = Lampa.Storage.get(FX_KEY, '');
+    if (typeof a === 'string') {
+      try {
+        a = a ? JSON.parse(a) : null;
+      } catch (e) {
+        a = null;
+      }
+    }
+    return a && a.token && a.dev ? a : null;
+  }
+
+  function authBody() {
+    var b = {};
+    var f = fxAuth();
+    if (f) b.filmix = { token: f.token, dev: f.dev };
+    return b;
+  }
+
+  function hasAuth(kind) {
+    return kind === 'filmix' ? !!fxAuth() : true;
+  }
+
+  function fxDev() {
+    var d = Lampa.Storage.get('ua_online_filmix_dev', '');
+    if (!d) {
+      d = '';
+      for (var i = 0; i < 16; i++) d += '0123456789abcdef'.charAt(Math.floor(Math.random() * 16));
+      Lampa.Storage.set('ua_online_filmix_dev', d);
+    }
+    return d;
+  }
+
+  function fxStatus() {
+    var f = fxAuth();
+    if (!f) return 'Не прив\'язано. Потрібен акаунт filmix.my (HD — з PRO)';
+    return 'Прив\'язано' + (f.login ? ': ' + f.login : '') + (f.pro ? ' · PRO' : ' · до 720p');
+  }
+
+  function fxLink(onChange) {
+    var dev = fxDev();
+    apiPost('/api/filmix/link', {}, { dev: dev }, function (j) {
+      if (!j || !j.code || !j.token) return Lampa.Noty.show('Filmix: ' + ((j && j.error) || 'не вдалося отримати код'));
+      var closed = false;
+      var timer;
+      var body = $(
+        '<div class="ua-fx-link">' +
+          '<div>1. На телефоні чи комп\'ютері увійдіть на <b>filmix.my</b> і відкрийте <b>filmix.my/consoles</b></div>' +
+          '<div>2. Введіть код:</div>' +
+          '<div class="ua-fx-link__code">' + j.code + '</div>' +
+          '<div class="ua-fx-link__status">Чекаю на підтвердження…</div>' +
+        '</div>'
+      );
+      function close() {
+        closed = true;
+        clearTimeout(timer);
+        Lampa.Modal.close();
+        Lampa.Controller.toggle('settings_component');
+      }
+      Lampa.Modal.open({ title: 'Прив\'язка Filmix', html: body, size: 'small', onBack: close });
+      var started = Date.now();
+      (function poll() {
+        if (closed) return;
+        apiPost('/api/filmix/check', {}, { auth: { filmix: { token: j.token, dev: dev } } }, function (r) {
+          if (closed) return;
+          if (r && r.linked) {
+            Lampa.Storage.set(FX_KEY, { token: j.token, dev: dev, login: r.login || '', pro: !!r.pro });
+            close();
+            Lampa.Noty.show('Filmix прив\'язано' + (r.login ? ': ' + r.login : ''));
+            if (onChange) onChange();
+            return;
+          }
+          if (Date.now() - started > 10 * 60 * 1000) {
+            body.find('.ua-fx-link__status').text('Час вийшов, спробуйте ще раз');
+            return;
+          }
+          timer = setTimeout(poll, 5000);
+        }, function () {
+          timer = setTimeout(poll, 8000);
+        });
+      })();
+    }, function () {
+      Lampa.Noty.show('Filmix: сервер плагіна недоступний');
+    });
+  }
+
+  // UAFlix: some pages are for registered users. The device signs in itself (the site blocks
+  // the plugin server); the site's cookies stay in the app, the password is not stored.
+  function uafixLoggedIn(text) {
+    return !!text && text.indexOf('js-login') < 0 && /logout/.test(text);
+  }
+
+  function uafixLogin(onChange) {
+    detectDevice(function (device) {
+      if (!device) return Lampa.Noty.show('Вхід у UAFlix працює лише в застосунку Lampa на ТВ чи Android');
+      Lampa.Input.edit({ title: 'UAFlix: логін (не пошта)', value: '', free: true, nosave: true }, function (login) {
+        if (!login) return Lampa.Controller.toggle('settings_component');
+        Lampa.Input.edit({ title: 'UAFlix: пароль', value: '', free: true, nosave: true, password: true }, function (pass) {
+          Lampa.Controller.toggle('settings_component');
+          if (!pass) return;
+          Lampa.Noty.show('UAFlix: входжу…');
+          var form = 'login_name=' + encodeURIComponent(login) + '&login_password=' + encodeURIComponent(pass) + '&login=submit';
+          deviceRequest('https://uafix.net/', form, function (st, text) {
+            if (uafixLoggedIn(text)) return ok();
+            // the answer to the form may be a redirect page: look at the home page once more
+            deviceRequest('https://uafix.net/', null, function (st2, text2) {
+              if (uafixLoggedIn(text2)) return ok();
+              Lampa.Noty.show(st2 ? 'UAFlix: не вдалося увійти — перевірте логін і пароль' : 'UAFlix: сайт недоступний');
+            });
+          });
+          function ok() {
+            Lampa.Storage.set(UAFIX_KEY, login);
+            Lampa.Noty.show('UAFlix: вхід виконано');
+            if (onChange) onChange();
+          }
+        });
+      });
+    });
+  }
+
+  function uafixLogout(onChange) {
+    deviceRequest('https://uafix.net/index.php?action=logout', null, function () {
+      Lampa.Storage.set(UAFIX_KEY, '');
+      Lampa.Noty.show('UAFlix: ви вийшли');
+      if (onChange) onChange();
+    });
+  }
+
   // Calls the API; while it answers {need:[{url}]}, fetch those pages on the device and retry.
   // pick(json) returns the object that may carry `need` (find: results[0], resolve: json).
   function relayCall(path, params, pick, ok, fail) {
@@ -255,27 +412,18 @@
       apiPost(
         path,
         params,
-        { pages: pages },
+        { pages: pages, auth: authBody() },
         function (json) {
           var r = pick(json) || {};
           if (!r.need || !r.need.length) return ok(json);
           if (round >= 8 || !params.device) return fail('relay');
           var left = r.need.length;
-          var failed = false;
           r.need.forEach(function (n) {
-            deviceGet(
-              n.url,
-              function (text) {
-                pages[n.url] = text;
-                if (--left === 0) step();
-              },
-              function () {
-                if (!failed) {
-                  failed = true;
-                  fail('device fetch failed: ' + n.url);
-                }
-              }
-            );
+            deviceRequest(n.url, null, function (status, text) {
+              // errors go to the server too: it skips that page instead of failing the source
+              pages[n.url] = status >= 200 && status < 400 && text ? text : { status: status, text: text || '' };
+              if (--left === 0) step();
+            });
           });
         },
         fail
@@ -403,6 +551,7 @@
             sourcesList = (list || []).filter(function (s) {
               if (s.animeOnly && !meta.is_anime) return false;
               if (s.device && !device) return false;
+              if (s.auth && !hasAuth(s.auth)) return false;
               return !s.types || s.types.indexOf(meta.type) >= 0;
             });
             if (!sourcesList.length) return empty('Немає джерел для цього типу контенту');
@@ -1237,10 +1386,55 @@
         description: 'UAFlix і UAni блокують сервер, тому їхні сторінки завантажує сам ТВ або Android',
       },
     });
+    // accounts: buttons whose description shows the current state
+    function stateItem(name, title, state, action) {
+      var el = null;
+      function refresh() {
+        if (el) el.find('.settings-param__descr').text(state());
+      }
+      Lampa.SettingsApi.addParam({
+        component: 'ua_online',
+        param: { name: name, type: 'button' },
+        field: { name: title, description: state() },
+        onRender: function (item) {
+          el = item;
+        },
+        onChange: function () {
+          action(refresh);
+        },
+      });
+    }
+    stateItem(
+      'ua_online_filmix_btn',
+      'Filmix',
+      function () {
+        return fxStatus() + (fxAuth() ? '. Натисніть, щоб відв\'язати' : '. Натисніть, щоб прив\'язати пристрій');
+      },
+      function (refresh) {
+        if (!fxAuth()) return fxLink(refresh);
+        Lampa.Storage.set(FX_KEY, '');
+        Lampa.Noty.show('Filmix відв\'язано');
+        refresh();
+      }
+    );
+    stateItem(
+      'ua_online_uafix_btn',
+      'UAFlix: акаунт',
+      function () {
+        var u = Lampa.Storage.get(UAFIX_KEY, '');
+        return u
+          ? 'Вхід виконано: ' + u + '. Натисніть, щоб вийти'
+          : 'Частина сторінок uafix.net лише для зареєстрованих. Натисніть, щоб увійти (ТВ / Android)';
+      },
+      function (refresh) {
+        if (Lampa.Storage.get(UAFIX_KEY, '')) uafixLogout(refresh);
+        else uafixLogin(refresh);
+      }
+    );
     Lampa.SettingsApi.addParam({
       component: 'ua_online',
       param: { name: 'ua_online_about', type: 'static' },
-      field: { name: 'Версія ' + VERSION, description: 'UAFlix, Eneyida, UASerials, KinoStrain, UAFilm, KinoUkr, UAni та інші' },
+      field: { name: 'Версія ' + VERSION, description: 'UAFlix, Eneyida, UASerials, KinoStrain, UAFilm, KinoUkr, Filmix, UAni та інші' },
     });
   }
 
@@ -1282,7 +1476,10 @@
       '.ua-ep.focus .ua-ep__title{color:#fff}' +
       '.ua-online__empty{width:100%;padding:2em .5em;opacity:.7;font-size:1.2em}' +
       '.ua-online__status{width:100%;opacity:.5;padding:.2em .5em}' +
-      '.ua-online--button svg{width:1.6em;height:1.6em}';
+      '.ua-online--button svg{width:1.6em;height:1.6em}' +
+      '.ua-fx-link>div{margin-bottom:.8em;line-height:1.4}' +
+      '.ua-fx-link__code{font-size:3em;font-weight:700;letter-spacing:.2em;text-align:center;color:#ffd700}' +
+      '.ua-fx-link__status{opacity:.6;text-align:center}';
     $('<style id="ua-online-style">' + css + '</style>').appendTo('head');
   }
 

@@ -5,6 +5,7 @@
 
 import { createContext } from './core/http.js';
 import { sources as allSources } from './sources/index.js';
+import { filmixLink, filmixCheck } from './sources/filmix.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -38,8 +39,8 @@ export function applicable(src, meta) {
   return !src.types || src.types.includes(meta.type);
 }
 
-export async function runSource(src, meta, { timeout = 12000, log, relay = null, clientUA = '' } = {}) {
-  const ctx = createContext({ timeout: Math.min(timeout, 10000), log, relay, clientUA });
+export async function runSource(src, meta, { timeout = 12000, log, relay = null, clientUA = '', auth = null } = {}) {
+  const ctx = createContext({ timeout: Math.min(timeout, 10000), log, relay, clientUA, auth });
   const started = Date.now();
   let timer;
   try {
@@ -68,17 +69,30 @@ function relayHosts(env) {
   return String(env.RELAY_HOSTS || '').split(',').map((x) => x.trim()).filter(Boolean);
 }
 
-// Reads {pages:{url:html}} the device sent (POST body, JSON). Returns null when relay is off.
-async function readRelay(request, hosts, deviceOk) {
-  if (!hosts.length || !deviceOk) return null;
-  let pages = {};
-  if (request.method === 'POST') {
-    try {
-      const body = JSON.parse(await request.text());
-      if (body && body.pages && typeof body.pages === 'object') pages = body.pages;
-    } catch {}
+// POST body (JSON) from the plugin: {pages:{url:html | {status,text}}, auth:{filmix:{token,dev}}}.
+async function readBody(request) {
+  if (request.method !== 'POST') return {};
+  try {
+    const body = JSON.parse(await request.text());
+    return body && typeof body === 'object' ? body : {};
+  } catch {
+    return {};
   }
+}
+
+// Device relay state; null when relay is off.
+function relayFrom(body, hosts, deviceOk) {
+  if (!hosts.length || !deviceOk) return null;
+  const pages = body.pages && typeof body.pages === 'object' ? body.pages : {};
   return { hosts, pages, need: [] };
+}
+
+function authFrom(body) {
+  const a = body.auth && typeof body.auth === 'object' ? body.auth : {};
+  const f = a.filmix;
+  return {
+    filmix: f && typeof f.token === 'string' && typeof f.dev === 'string' ? { token: f.token.slice(0, 100), dev: f.dev.slice(0, 64) } : null,
+  };
 }
 
 // HLS pass-through for video hosts whose segments only allow their own origin in CORS
@@ -147,8 +161,10 @@ export async function handleApi(request, env = {}) {
   if (url.pathname === '/api/sources') {
     const rh = relayHosts(env);
     return json(
-      sources.map(({ id, name, site, types, animeOnly, hosts = [] }) => ({
+      sources.map(({ id, name, site, types, animeOnly, auth, hosts = [] }) => ({
         id, name, site, types, animeOnly,
+        // set: the source needs the viewer's account (plugin settings)
+        auth: auth || undefined,
         // true: works only when the device can fetch pages itself (TV / Android apps)
         device: hosts.some((h) => rh.includes(h)),
       })),
@@ -161,18 +177,22 @@ export async function handleApi(request, env = {}) {
     const only = url.searchParams.get('source');
     const list = sources.filter((s) => (only ? s.id === only : applicable(s, meta)));
     if (only && !list.length) return json({ error: 'unknown source' }, 404);
-    const relay = await readRelay(request, relayHosts(env), url.searchParams.get('device') === '1');
+    const body = await readBody(request);
+    const relay = relayFrom(body, relayHosts(env), url.searchParams.get('device') === '1');
+    const auth = authFrom(body);
+    const personal = list.some((s) => s.auth && auth[s.auth]);
     const clientUA = (request.headers.get('user-agent') || '').slice(0, 400);
     // Collaps links are bound to the player's User-Agent
     const key = url.search + (list.some((s) => s.perClient) ? '|' + clientUA : '');
-    const hit = !relay && cache.get(key);
+    const hit = !relay && !personal && cache.get(key);
     if (hit && Date.now() - hit.t < TTL) return json(hit.data, 200, { 'X-Cache': 'HIT' });
     const results = await Promise.all(
-      list.map((s) => runSource(s, meta, { relay: relay && { ...relay, need: [] }, clientUA })),
+      list.map((s) => runSource(s, meta, { relay: relay && { ...relay, need: [] }, clientUA, auth })),
     );
     const data = { meta, results };
-    // results built from device-fetched pages may carry links bound to that device's IP: no shared cache
-    if (relay) return json(data, 200, { 'Cache-Control': 'no-store' });
+    // results built from device-fetched pages may carry links bound to that device's IP, and
+    // account-based results belong to one viewer: no shared cache
+    if (relay || personal) return json(data, 200, { 'Cache-Control': 'no-store' });
     if (results.some((r) => r.content)) cache.set(key, { t: Date.now(), data });
     if (cache.size > 500) cache.delete(cache.keys().next().value);
     return json(data, 200, { 'Cache-Control': 'public, max-age=900' });
@@ -182,14 +202,34 @@ export async function handleApi(request, env = {}) {
     const src = sources.find((s) => s.id === url.searchParams.get('source'));
     const link = url.searchParams.get('link');
     if (!src || !src.resolve || !link) return json({ error: 'bad request' }, 400);
-    const relay = await readRelay(request, relayHosts(env), url.searchParams.get('device') === '1');
+    const body = await readBody(request);
+    const relay = relayFrom(body, relayHosts(env), url.searchParams.get('device') === '1');
     try {
-      const streams = await src.resolve(link, createContext({ timeout: 10000, relay }));
+      const streams = await src.resolve(link, createContext({ timeout: 10000, relay, auth: authFrom(body) }));
       if (relay && relay.need.length) return json({ need: relay.need }, 200, { 'Cache-Control': 'no-store' });
       return json({ streams }, 200, { 'Cache-Control': relay ? 'no-store' : 'public, max-age=1800' });
     } catch (e) {
       if (relay && relay.need.length) return json({ need: relay.need }, 200, { 'Cache-Control': 'no-store' });
       return json({ error: String(e.message || e), code: e.code }, 502);
+    }
+  }
+
+  // Filmix device linking, called from the plugin settings (the API is http-only, so a page on
+  // https can't call it directly). Nothing is stored here.
+  if (url.pathname === '/api/filmix/link' || url.pathname === '/api/filmix/check') {
+    const body = await readBody(request);
+    const ctx = createContext({ timeout: 10000 });
+    try {
+      if (url.pathname === '/api/filmix/link') {
+        const dev = typeof body.dev === 'string' && /^[a-z0-9]{8,32}$/i.test(body.dev) ? body.dev : null;
+        if (!dev) return json({ error: 'dev required' }, 400);
+        return json(await filmixLink(ctx, dev), 200, { 'Cache-Control': 'no-store' });
+      }
+      const auth = authFrom(body).filmix;
+      if (!auth || !auth.token) return json({ error: 'token required' }, 400);
+      return json(await filmixCheck(ctx, auth), 200, { 'Cache-Control': 'no-store' });
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
     }
   }
 

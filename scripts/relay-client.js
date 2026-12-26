@@ -18,8 +18,14 @@ async function call(path, params, pages) {
 }
 
 async function deviceGet(url) {
-  const r = await fetch(url, { headers: { 'User-Agent': UA } });
-  return r.text();
+  // like the plugin: errors go back as {status, text} so the server can skip that page
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA } });
+    const text = await r.text();
+    return r.ok ? text : { status: r.status, text };
+  } catch {
+    return { status: 0, text: '' };
+  }
 }
 
 async function relayLoop(path, params) {

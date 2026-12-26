@@ -9,7 +9,9 @@ if (!src) {
   process.exit(1);
 }
 const meta = { title, original_title, year: year ? +year : undefined, type, is_anime: anime === 'anime', alt_titles: [] };
-const r = await runSource(src, meta, { log: (m) => console.error('  ·', m) });
+// FX_TOKEN / FX_DEV: a linked Filmix device, for the filmix source
+const auth = process.env.FX_DEV ? { filmix: { token: process.env.FX_TOKEN || '', dev: process.env.FX_DEV } } : null;
+const r = await runSource(src, meta, { log: (m) => console.error('  ·', m), auth });
 if (r.content) {
   const s = r.content.streams || [];
   console.log(JSON.stringify({ ...r, content: { ...r.content, streams: s.slice(0, 5) } }, null, 2));

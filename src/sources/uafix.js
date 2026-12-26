@@ -75,8 +75,9 @@ export default {
       try {
         html = await ctx.get(c.url);
       } catch (e) {
-        // some pages are for registered users only (HTTP 403 "Гості не мають доступу"): skip them
-        if (e.code === 'BLOCKED' && !e.challenge) continue;
+        // some pages are for registered users only (HTTP 403 "Гості не мають доступу"; the viewer
+        // can sign in from the plugin settings) or failed to load on the device: skip them
+        if ((e.code === 'BLOCKED' && !e.challenge) || /device could not load/.test(e.message)) continue;
         throw e;
       }
       const year = pageYear(html);
