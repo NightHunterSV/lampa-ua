@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.3';
+  var VERSION = '0.6.4';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -773,11 +773,17 @@
     scroll.body().addClass('ua-online__scroll');
     scroll.append(grid);
 
+    // Lampa also fires 'destroy' when it switches episodes (next / playlist): it destroys the
+    // player and plays the next item right away. Redraw only once the player is really closed,
+    // otherwise the list takes the controller and the player is gone.
     function onPlayerDestroy() {
-      try {
-        Lampa.PlayerVideo.listener.remove('tracks', onTracks);
-      } catch (e) {}
       setTimeout(function () {
+        try {
+          if (Lampa.Player.opened()) return;
+        } catch (e) {}
+        try {
+          Lampa.PlayerVideo.listener.remove('tracks', onTracks);
+        } catch (e) {}
         if (!destroyed && current()) draw();
       }, 0);
     }
@@ -1332,14 +1338,57 @@
       return c;
     }
 
-    function toPlayer(s) {
-      var title = meta.title + (s.season ? ' / S' + s.season + 'E' + s.episode : '') + (s.voice ? ' · ' + s.voice : '');
-      var data = { title: title, url: videoUrl(s.file), timeline: viewOf(s), card: playerCard() };
+    function itemTitle(s) {
+      if (s.season) return meta.title + ' / S' + s.season + 'E' + s.episode + (s.voice ? ' · ' + s.voice : '');
+      // movies in the all-sources list: the playlist shows each row as «source · voice»
+      if (allMode() && s._src) {
+        var v = voiceOf(s);
+        return srcName(s._src) + (v !== srcName(s._src) && v !== 'Українська' ? ' · ' + v : '');
+      }
+      return meta.title + (s.voice ? ' · ' + s.voice : '');
+    }
+
+    function fillItem(data, s) {
+      data.url = videoUrl(s.file);
       if (s.quality) {
         data.quality = {};
         for (var q in s.quality) data.quality[q] = videoUrl(s.quality[q]);
       }
       if (s.subtitles) data.subtitles = s.subtitles;
+    }
+
+    function toPlayer(s) {
+      var data = { title: itemTitle(s), timeline: viewOf(s), card: playerCard() };
+      if (s.file) fillItem(data, s);
+      else {
+        // not resolved yet: Lampa calls url(call) when this item is picked in the player
+        data.url = function (call) {
+          resolve(s, function (ok) {
+            if (!ok) {
+              diagLog('resolve failed (playlist): ' + (s._src || state.source) + ' ' + (s.voice || ''));
+              try {
+                Lampa.Player.loading && Lampa.Player.loading(false);
+              } catch (e) {}
+              data.url = function () {
+                Lampa.Noty.show('Не вдалося отримати посилання на відео');
+              };
+              return Lampa.Noty.show('Не вдалося отримати посилання на відео');
+            }
+            fillItem(data, s);
+            call();
+          });
+        };
+      }
+      // after the player switches to this item: remember it like a pick in the list
+      data.callback = function () {
+        touched = true;
+        if (!s.season) {
+          state.voice = allMode() ? rowKey(s) : voiceOf(s);
+          if (allMode() && s._src) state.source = s._src;
+        }
+        audioNames = s.audio || null;
+        remember();
+      };
       return data;
     }
 
@@ -1361,20 +1410,21 @@
         }
         var data = toPlayer(s);
         diagLog('play: ' + (s._src || state.source) + ' · ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : '') + ' · ' + String(data.url).split('?')[0].slice(0, 120));
-        var playlist = [];
-        if (s.season) {
-          list.forEach(function (e) {
-            if (e.file) playlist.push(toPlayer(e));
+        // the whole season (or, for a movie, every source and voice): unresolved items resolve when picked
+        var playlist = [data];
+        if (s.season || allMode()) {
+          playlist = (list || []).map(function (e) {
+            return e === s ? data : toPlayer(e);
           });
+          if (playlist.indexOf(data) < 0) playlist = [data];
         }
         audioNames = s.audio || null;
         preferUkAudio();
         Lampa.Player.play(data);
-        if (playlist.length > 1) Lampa.Player.playlist(playlist);
-        else Lampa.Player.playlist([data]);
+        Lampa.Player.playlist(playlist);
         Lampa.Timeline.update(viewOf(s));
-        // resolve the remaining episodes of the season in the background for next/prev
-        if (s.season) backgroundResolve(list);
+        // resolve the next episodes in the background so next/prev start without a wait
+        if (s.season) backgroundResolve(list.slice(list.indexOf(s) + 1, list.indexOf(s) + 4));
       });
     }
 
@@ -1428,32 +1478,13 @@
     }
 
     function backgroundResolve(list) {
-      var todo = list.filter(function (e) {
-        return !e.file && e.link;
-      });
-      if (!todo.length) return;
-      var i = 0;
-      var active = 0;
-      function next() {
-        if (destroyed) return;
-        while (active < 3 && i < todo.length) {
-          active++;
-          resolve(todo[i++], function () {
-            active--;
-            if (i >= todo.length && active === 0) {
-              var pl = list
-                .filter(function (e) {
-                  return e.file;
-                })
-                .map(toPlayer);
-              try {
-                Lampa.Player.playlist(pl);
-              } catch (e) {}
-            } else next();
-          });
-        }
-      }
-      next();
+      list
+        .filter(function (e) {
+          return !e.file && e.link;
+        })
+        .forEach(function (e) {
+          if (!destroyed) resolve(e, function () {});
+        });
     }
 
     // ----- selectors -----
