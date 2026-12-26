@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.5.3';
+  var VERSION = '0.5.4';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -85,6 +85,29 @@
     return ((movie.release_date || movie.first_air_date || '') + '').slice(0, 4);
   }
 
+  // Lampa's Explorer fills the fields a card lacks with placeholders («Фильм не найден»,
+  // «Комедия/Боевик/Драма», a stub overview) and writes them into the card object itself, so
+  // TV-show cards (name, no title) from the history got them. Drop such placeholders.
+  var STUB_TITLE = 'Фильм не найден';
+  function repairCard(c) {
+    if (!c || typeof c !== 'object') return c;
+    if (c.title === STUB_TITLE) delete c.title;
+    if (c.original_title === '' && c.original_name) delete c.original_title;
+    if (/^Этот фильм мог бы быть интересным/.test(c.overview || '')) delete c.overview;
+    var g = c.genres;
+    if (g && g.length === 3 && g[0].name === 'Комедия' && g[1].name === 'Боевик' && g[2].name === 'Драма' && !g[0].id) delete c.genres;
+    if (c.img === './img/img_broken.svg') delete c.img;
+    return c;
+  }
+
+  function repairFavorites() {
+    try {
+      ['history', 'book', 'like', 'wath', 'look', 'viewed', 'scheduled', 'continued', 'thrown'].forEach(function (t) {
+        (Lampa.Favorite.get({ type: t }) || []).forEach(repairCard);
+      });
+    } catch (e) {}
+  }
+
   // Ukrainian title from TMDB regardless of interface language.
   function loadMeta(movie, done) {
     var type = movie.name || movie.first_air_date ? 'tv' : 'movie';
@@ -108,6 +131,13 @@
       url,
       function (j) {
         if (j) {
+          meta.ui = {
+            title: j.title || j.name || '',
+            genres: (j.genres || []).map(function (g) {
+              return g.name;
+            }),
+            overview: j.overview || '',
+          };
           var t = j.title || j.name;
           // some TMDB proxies answer «Фильм не найден» for titles they don't have yet
           if (t && !/не найден|не знайдено|not found/i.test(t)) meta.title = t;
@@ -674,7 +704,7 @@
     var self = this;
     var network = new Lampa.Reguest();
     var scroll = new Lampa.Scroll({ mask: true, over: true });
-    var movie = object.movie || {};
+    var movie = repairCard(object.movie || {});
     var explorer = null;
     var html;
     var head = $('<div class="ua-online__head"></div>');
@@ -703,7 +733,12 @@
     };
 
     if (Lampa.Explorer) {
-      explorer = new Lampa.Explorer(object);
+      // a copy with the fields Explorer would otherwise fill with Russian placeholders
+      var card = $.extend({}, movie);
+      if (!card.title) card.title = card.name || card.original_title || card.original_name || '';
+      if (!card.genres) card.genres = [];
+      if (!card.overview) card.overview = '';
+      explorer = new Lampa.Explorer($.extend({}, object, { movie: card }));
       explorer.appendHead(head);
       explorer.appendFiles(scroll.render());
       html = explorer.render();
@@ -733,6 +768,13 @@
       this.activity.loader(true);
       loadMeta(movie, function (m) {
         meta = m;
+        if (explorer && m.ui) {
+          try {
+            if (m.ui.title) html.find('.explorer-card__title').text(m.ui.title).toggleClass('small', m.ui.title.length > 50);
+            if (m.ui.genres.length) html.find('.explorer-card__genres').text(m.ui.genres.slice(0, 3).join(', '));
+            if (m.ui.overview) html.find('.explorer-card__descr').text(m.ui.overview);
+          } catch (e) {}
+        }
         fetchSources();
       });
       return this.render();
@@ -1694,6 +1736,7 @@
     Lampa.Component.add('ua_online', Component);
     addStyles();
     addSettings();
+    repairFavorites();
     Lampa.Listener.follow('full', function (e) {
       if (e.type === 'complite') {
         try {

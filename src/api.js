@@ -50,6 +50,21 @@ export function applicable(src, meta) {
   return !src.types || src.types.includes(meta.type);
 }
 
+// A movie must not come back as a series: some sites keep a film as "season 1, episode 1"
+// (shown as one «Серія 1» tile) — flatten that; several episodes mean the site matched a
+// series instead of the film, so drop the result.
+export function shapeFor(meta, content, log) {
+  if (!content || meta.type !== 'movie' || !Array.isArray(content.streams)) return content || null;
+  const eps = new Set(content.streams.filter((x) => x.season).map((x) => x.season + ':' + (x.episode || 1)));
+  if (!eps.size) return content;
+  if (eps.size > 1) {
+    if (log) log(`movie matched a series (${eps.size} episodes): dropped`);
+    return null;
+  }
+  const streams = content.streams.map(({ season, episode, title, ...rest }) => rest);
+  return { ...content, streams };
+}
+
 export async function runSource(src, meta, { timeout = 12000, log, relay = null, clientUA = '', auth = null } = {}) {
   const ctx = createContext({ timeout: Math.min(timeout, 10000), log, relay, clientUA, auth });
   const started = Date.now();
@@ -64,7 +79,7 @@ export async function runSource(src, meta, { timeout = 12000, log, relay = null,
     clearTimeout(timer);
     // a module may swallow a missing-page error: any recorded need means the answer is incomplete
     if (relay && relay.need.length) return { source: src.id, name: src.name, ms: Date.now() - started, need: relay.need };
-    return { source: src.id, name: src.name, ms: Date.now() - started, content: content || null };
+    return { source: src.id, name: src.name, ms: Date.now() - started, content: shapeFor(meta, content, log) };
   } catch (e) {
     clearTimeout(timer);
     if (relay && relay.need.length) {
