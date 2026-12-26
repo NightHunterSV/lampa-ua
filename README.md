@@ -148,10 +148,10 @@ docker build -t lampa-ua . && docker run -d -p 8787:8787 --restart unless-stoppe
 Lampa → **Налаштування → Розширення → Додати плагін** → вставити адресу:
 
 ```
-https://nighthuntersv.github.io/lampa-ua/ua.js
+https://lampa-ua.lampa-ua.workers.dev/ua.js
 ```
 
-(або напряму з Worker: `https://lampa-ua.lampa-ua.workers.dev/ua.js`)
+(стара адреса `https://nighthuntersv.github.io/lampa-ua/ua.js` поки працює, але зникне, якщо репозиторій стане приватним)
 
 Адресу сервера можна змінити в Lampa: Налаштування → UA Онлайн → «Адреса сервера».
 

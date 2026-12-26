@@ -32,12 +32,12 @@
 |---|---|---|
 | UAKino (uakino.best) | 🚫 | Сервер: 403 «Just a moment…» для будь-якого UA, навіть браузерного (перевірено з домашньої IP, 26.12.2026). Головна відкривається, пошук — ні. Сайт приймає лише **TLS 1.3**, а Tizen 3.0 уміє до TLS 1.2 → із ТВ 2017 року недоступний узагалі. Дзеркала uakino.me/.club → 301 на .best; uakino.cx — Cloudflare. UAFresh теж **виключає** UAKino зі своїх джерел. |
 | AniTube (anitube.in.ua) | 🚫 | Сервер: 403. З ТВ сторінки й пошук відкриваються (з вбудованим скриптом Cloudflare jsd), але список серій `engine/ajax/playlists.php?news_id=…&xfield=playlist&user_hash=…` → 403 без заголовків сторінки сайту. Плеєр — ashdi. |
-| Klon UA (klonua.com) | ➖ | Доступний, DLE + ashdi `/vod/<id>?multivoice` (через `data-src`). Здебільшого дублює UAFlix/UAFilm; наш generic `dle.js` поки не знаходить фільми (інша розмітка пошуку). Не підключено. |
+| Klon UA (klonua.com) | ✅ | Підключено (`src/sources/klonua.js`). DLE + ashdi `/vod/<id>?multivoice`, `/serial/<id>?multivoice` (через `data-src`, без `Referer` — тоді ashdi віддає звичайні URL/плейлисти без `#2`-кодування). У `dle.js` виправлено пріоритет визначення року (спершу `<h1>`/поле `Рік:`/JSON-LD, а не `/year/2026/` у меню — це також лагодило KinoTron). Через `ashdi.vip` у `RELAY_HOSTS` працює через запити з пристрою (ТВ / Android). |
 | HDRezka | 🚫 | Антибот + шифровані посилання; з 04.2026 забороняє сторонні застосунки навіть для Premium. |
 | kinoukr.com (пошук) | 🚫 | Антибот. Каталог беремо з відкритої бази Lampac. |
 | AniHub | 🚫 | Відкрите API (dev.anihub.in.ua) — лише каталог; відео — тільки з внутрішнім ключем. Bananya: `has_ukrainian_dub = false`. |
 | Collaps (api.datavex.ws) | ⏸ | З 12.2026 embed відповідає 422 на будь-який прямий запит. Вимкнено (`disabled` у `src/sources/index.js`). |
-| Filmix (filmixapp API) | ✅ / ⚠️ | З IP Worker (Cloudflare, WAW) більшість тайтлів → «Заблокировано правообладателем» (геоблок); з української IP — повні списки. Браузерний UA Tizen отримує 0 посилань, тому relay з Tizen не допомагає. Перспектива: Lampa на **Android** (нативні запити, чесний UA, домашня IP) — не реалізовано. |
+| Filmix (filmixapp API) | ✅ / ⚠️ | З IP Worker (Cloudflare, WAW) більшість тайтлів → «Заблокировано правообладателем» (геоблок); з української IP — повні списки. Браузерний UA Tizen отримує 0 посилань, тому relay з Tizen не допомагає. На **Android** додано relay із заголовками (`device_headers=1` у `plugin/ua.js`, `src/api.js`, `src/core/http.js`, `src/sources/filmix.js`): `Lampa.Reguest().native` виконує запити до `filmixapp` з домашньої IP і чесним `User-Agent: UA-Online-Lampa/0.6.5` (перевірено в headless Chrome з моком Android; на реальному Android-пристрої ще не перевірено). |
 | UAFlix, Eneyida, UASerials, UASerial, UAni, KinoStrain, UAFilm, KinoUkr, KinoTron, AnimeON, AnimeUA, BambooUA | ✅ | Див. README. |
 
 ## 3. Інші плагіни Lampa (аналіз 12.2026)
@@ -88,7 +88,10 @@
   `location.reload()` через інспектор рве з'єднання sdb.
   Скрипти: `scripts/tv.js` (eval), `scripts/tv-history.js` (прохід історії), `scripts/tv-play.js` (відтворення кожного джерела).
 * **Android TV Box** (Android 8.1, WebView/Chrome 70, adb на 5555): TorrServer MatriX на :8090.
-  Lampa не встановлена. Chrome 70 підтримує TLS 1.3.
+  Офіційний застосунок Lampa (lampa-app/LAMPA, `top.rootu.lampa`): 1.14.1 падає в графічному драйвері
+  (`EGL_BAD_ACCESS` у RenderThread); 1.13.7 працює (встановлено). Але **WebView 70 падає на будь-якій відповіді 4xx/5xx
+  по HTTP/2** (`WebResourceResponse: reasonPhrase can't be empty` — у HTTP/2 немає reason phrase); по HTTP/1.1 — ні.
+  Перевірено запитом 404 до Worker (HTTP/2) і до lampa.mx (HTTP/1.1). Лікується оновленням Android System WebView.
 
 ## 6. Перевірки (12.2026)
 
@@ -105,4 +108,5 @@
 запуск фільму до відповіді всіх джерел → пізні джерела не забирають пульт і додаються в плейлист; збій отримання
 посилання → повідомлення, плеєр закривається, фокус на цій серії. Стартове джерело/озвучка: спершу з українською
 озвучкою, субтитри — після.
-Не перевірено: перехід між сезонами кнопкою «наступна» (плейлист містить лише поточний сезон).
+Не перевірено: перехід між сезонами кнопкою «наступна» — підтверджено в браузерному тесті (headless Chrome), що `Player.playlist` містить лише поточний сезон, тому з останньої серії сезону переходу в наступний сезон немає.
+Також виправлено нескінченну рекурсію в `loadSeasonInfo` для не-TMDB/не-CUB серіалів (відсутнє `episodesInfo[season] = {}`).
