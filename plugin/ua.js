@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.5.5';
+  var VERSION = '0.6.0';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -861,6 +861,17 @@
       if (destroyed || results[src.id]) return;
       pending--;
       results[src.id] = r;
+      if (r && r.content && r.content.streams) {
+        r.content.streams.forEach(function (x) {
+          x._src = src.id;
+        });
+      }
+      // movies: one list of every variant from every source, no source to pick
+      if (allMode()) {
+        if (r && r.error) diagLog('source ' + src.id + ' (' + (meta && meta.title) + '): ' + r.error);
+        if (hasContent(src.id) || !pending) return draw(true);
+        return drawHead();
+      }
       if (r && r.error) diagLog('source ' + src.id + ' (' + (meta && meta.title) + '): ' + r.error);
       if (
         !state.source ||
@@ -890,9 +901,37 @@
       drawHead();
     }
 
+    function allMode() {
+      return !!meta && meta.type === 'movie';
+    }
+
     function current() {
+      if (allMode()) {
+        var all = [];
+        sourcesList.forEach(function (src) {
+          if (hasContent(src.id)) all = all.concat(streamsOf(results[src.id].content));
+        });
+        if (!all.length) return null;
+        // Ukrainian first, otherwise in source order
+        var ua = all.filter(function (x) {
+          return isUa(x.voice);
+        });
+        return {
+          streams: ua.concat(
+            all.filter(function (x) {
+              return !isUa(x.voice);
+            })
+          ),
+          sorted: true,
+        };
+      }
       var r = state.source && results[state.source];
       return r && r.content ? r.content : null;
+    }
+
+    // what identifies a movie row between visits: source + voice
+    function rowKey(s) {
+      return (s._src || '') + '|' + voiceOf(s);
     }
 
     function voiceOf(s) {
@@ -901,6 +940,7 @@
 
     function streamsOf(content) {
       var list = (content && content.streams) || [];
+      if (content && content.sorted) return list;
       // Ukrainian first, then others (keep source order otherwise)
       var ua = list.filter(function (s) {
         return isUa(s.voice);
@@ -1012,11 +1052,19 @@
       var found = sourcesList.filter(function (s) {
         return hasContent(s.id);
       }).length;
-      var srcLabel = state.source ? srcName(state.source) : pending ? 'Пошук…' : '—';
-      // "UAFlix · ще 4": how many other sources have this title too
-      if (pending) srcLabel += ' · шукаємо…';
-      else if (found > 1 && state.source) srcLabel += ' · ще ' + (found - 1);
-      head.append(button('Джерело', srcLabel, chooseSource));
+      var srcLabel;
+      if (allMode()) {
+        var n = c ? c.streams.length : 0;
+        srcLabel = found ? found + ' ' + plural(found, 'джерело', 'джерела', 'джерел') + ' · ' + n + ' ' + plural(n, 'варіант', 'варіанти', 'варіантів') : pending ? 'Пошук…' : '—';
+        if (pending) srcLabel += ' · шукаємо…';
+        head.append(button('Джерела', srcLabel, chooseSource));
+      } else {
+        srcLabel = state.source ? srcName(state.source) : pending ? 'Пошук…' : '—';
+        // "UAFlix · ще 4": how many other sources have this title too
+        if (pending) srcLabel += ' · шукаємо…';
+        else if (found > 1 && state.source) srcLabel += ' · ще ' + (found - 1);
+        head.append(button('Джерело', srcLabel, chooseSource));
+      }
       var seasons = seasonsOf(c);
       if (seasons.length) head.append(button('Сезон', state.season, chooseSeason));
       var voices = voicesOf(c, state.season);
@@ -1035,8 +1083,12 @@
       grid.append($('<div class="ua-online__empty">' + esc(text) + '</div>'));
     }
 
-    function draw() {
+    function draw(keepFocus) {
       if (destroyed) return;
+      var focused = null;
+      if (keepFocus) {
+        for (var f = 0; f < cards.length; f++) if (cards[f].el.hasClass('focus')) focused = cards[f].s;
+      }
       var c = current();
       if (c && state.season && !episodesInfo[state.season] && meta.type === 'tv') {
         self.activity.loader(true);
@@ -1056,7 +1108,7 @@
         }).length;
         message(
           pending
-            ? 'Шукаємо в ' + pending + ' джерелах…'
+            ? 'Шукаємо в ' + pending + ' ' + plural(pending, 'джерелі', 'джерелах', 'джерелах') + '…'
             : found
               ? 'Оберіть джерело'
               : 'Нічого не знайдено українською. Перевірте джерела нижче.'
@@ -1069,9 +1121,10 @@
         });
         var resume = resumeIndex(items);
         if (!state.season && saved.voice) {
-          // movies: the row with the voice watched last time
-          for (var v = 0; v < items.length; v++) if (voiceOf(items[v]) === saved.voice) resume = v;
+          // movies: the row watched last time (source + voice; older saves: the voice only)
+          for (var v = 0; v < items.length; v++) if (rowKey(items[v]) === saved.voice || (voiceOf(items[v]) === saved.voice && saved.source === items[v]._src)) resume = v;
         }
+        if (focused) for (var k = 0; k < items.length; k++) if (items[k] === focused) resume = k;
         grid.toggleClass('ua-online__grid--rows', !state.season);
         items.forEach(function (s, i) {
           var el = card(s, i, items);
@@ -1131,6 +1184,12 @@
         else name = 'Серія ' + num;
       } else name = voiceOf(s);
       var info = [];
+      if (!s.season && s._src && allMode()) {
+        var sn = srcName(s._src);
+        // generic voice ("UAFlix" on UAFlix): the source name alone
+        if (name.toLowerCase() === sn.toLowerCase() || name === 'Українська') name = sn;
+        else info.push(sn);
+      }
       if (s.season) {
         if (ep && ep.runtime) info.push(fmtMinutes(ep.runtime));
         else if (ep && ep.air_date) info.push(ep.air_date.split('-').reverse().join('.'));
@@ -1212,7 +1271,7 @@
       if (!s.link) return cb(false);
       relayCall(
         '/api/resolve',
-        { source: state.source, link: s.link },
+        { source: s._src || state.source, link: s.link },
         function (j) {
           return j;
         },
@@ -1236,9 +1295,20 @@
       );
     }
 
+    // the player shows the card's own title at the top: the Ukrainian one, not the card's Russian
+    function playerCard() {
+      var t = (meta.ui && meta.ui.title) || meta.title;
+      var c = $.extend({}, movie);
+      if (t) {
+        if (c.name || meta.type === 'tv') c.name = t;
+        else c.title = t;
+      }
+      return c;
+    }
+
     function toPlayer(s) {
       var title = meta.title + (s.season ? ' / S' + s.season + 'E' + s.episode : '') + (s.voice ? ' · ' + s.voice : '');
-      var data = { title: title, url: videoUrl(s.file), timeline: viewOf(s), card: movie };
+      var data = { title: title, url: videoUrl(s.file), timeline: viewOf(s), card: playerCard() };
       if (s.quality) {
         data.quality = {};
         for (var q in s.quality) data.quality[q] = videoUrl(s.quality[q]);
@@ -1249,7 +1319,10 @@
 
     function play(s, list) {
       touched = true;
-      if (!s.season) state.voice = voiceOf(s);
+      if (!s.season) {
+        state.voice = allMode() ? rowKey(s) : voiceOf(s);
+        if (allMode() && s._src) state.source = s._src;
+      }
       remember();
       Lampa.Loading.start(function () {
         Lampa.Loading.stop();
@@ -1257,11 +1330,11 @@
       resolve(s, function (ok) {
         Lampa.Loading.stop();
         if (!ok) {
-          diagLog('resolve failed: ' + state.source + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
+          diagLog('resolve failed: ' + (s._src || state.source) + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
           return Lampa.Noty.show('Не вдалося отримати посилання на відео');
         }
         var data = toPlayer(s);
-        diagLog('play: ' + state.source + ' · ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : '') + ' · ' + String(data.url).split('?')[0].slice(0, 120));
+        diagLog('play: ' + (s._src || state.source) + ' · ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : '') + ' · ' + String(data.url).split('?')[0].slice(0, 120));
         var playlist = [];
         if (s.season) {
           list.forEach(function (e) {
@@ -1391,7 +1464,7 @@
         var r = results[s.id];
         var n = r && r.content && r.content.streams ? r.content.streams.length : 0;
         var sub = !r ? 'шукаємо…' : r.content ? n + ' ' + (meta.type === 'tv' ? plural(n, 'епізод', 'епізоди', 'епізодів') : plural(n, 'варіант', 'варіанти', 'варіантів')) : r.code === 'BLOCKED' ? 'сайт блокує сервер' : r.error ? 'помилка' : 'не знайдено';
-        return { title: s.name, subtitle: sub, selected: state.source === s.id, id: s.id, ghost: !hasContent(s.id), n: n, rank: r ? (r.content ? 0 : 2) : 1, order: srcIndex(s.id) };
+        return { title: s.name, subtitle: sub, selected: !allMode() && state.source === s.id, id: s.id, ghost: !hasContent(s.id), n: n, rank: r ? (r.content ? 0 : 2) : 1, order: srcIndex(s.id) };
       });
       // found (most episodes / variants first), then still searching, then nothing found
       items.sort(function (a, b) {
@@ -1401,6 +1474,17 @@
     }
 
     function pickSource(id) {
+      if (allMode()) {
+        for (var i = 0; i < cards.length; i++) {
+          if (cards[i].s._src === id) {
+            last = lastCard = cards[i].el[0];
+            Lampa.Controller.collectionFocus(last, focusArea());
+            scroll.update(cards[i].el, true);
+            break;
+          }
+        }
+        return;
+      }
       if (!hasContent(id) || id === state.source) return;
       touched = true;
       state.source = id;

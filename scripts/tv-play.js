@@ -26,21 +26,27 @@ for (let t = 0; t < 20; t++) {
   if (st && st.title && st.pending === 0) break;
 }
 console.log(st.title, '—', st.type);
-const names = await ev(`(function(){$(".ua-online__btn").first().trigger("hover:enter"); var n=$(".selectbox-item").map(function(){return $(this).find(".selectbox-item__title").text()||$(this).text()}).get(); Lampa.Select.close(); return n})()`);
+const names = await ev(`(function(){$(".ua-online__btn").first().trigger("hover:enter"); var n=$(".selectbox-item").map(function(){return $(this).text()}).get(); Lampa.Select.close(); return n})()`);
 const found = names.map((n) => n.replace(/\s+/g, ' ').trim()).filter((n) => /\d/.test(n));
 for (const item of found) {
   const name = item.split(' ')[0];
   if (want.length && !want.includes(name)) continue;
-  await ev(`(function(){$(".ua-online__btn").first().trigger("hover:enter"); var it=$(".selectbox-item").filter(function(){return $(this).text().replace(/\\s+/g," ").trim().indexOf(${JSON.stringify(name)})===0}).first(); it.trigger("hover:enter"); return it.length})()`);
+  await ev(`(function(){$(".ua-online__btn").first().trigger("hover:enter"); var it=$(".selectbox-item").filter(function(){return $(this).text().replace(/\\s+/g," ").trim().indexOf(${JSON.stringify(name + " ")})===0}).first(); it.trigger("hover:enter"); return it.length})()`);
   await sleep(2500);
   const ep = await ev(`(function(){var e=$(".ua-ep").first(); var t=e.text().replace(/\\s+/g," ").trim().slice(0,60); e.trigger("hover:enter"); return t})()`);
   let v = null;
+  let t0 = null;
   for (let t = 0; t < 10; t++) {
     await sleep(2500);
-    v = await ev(`(function(){var v=document.querySelector("video"); var n=$(".noty__body").last().text(); if(!v) return {none:true, noty:n}; return {t:+v.currentTime.toFixed(1), ready:v.readyState, paused:v.paused, err:v.error&&v.error.code, src:String(v.currentSrc||v.src).split("?")[0].slice(0,90), w:v.videoWidth, h:v.videoHeight, noty:n}})()`);
-    if (v && v.t > 2) break;
+    // Tizen plays through AVPlay (an <object>), browsers through <video>: ask Lampa's player
+    v = await ev(`(function(){var o={opened:!!(Lampa.Player.opened&&Lampa.Player.opened()), noty:$(".noty__body").last().text().slice(0,80)}; try{var v=Lampa.PlayerVideo.video(); o.t=v?+(+v.currentTime).toFixed(1):null; o.d=v?Math.round(v.duration):null}catch(e){o.e=e.message} try{o.av=webapis.avplay.getState()}catch(e){} return o})()`);
+    if (v && v.t != null) {
+      if (t0 == null) t0 = v.t;
+      else if (v.t - t0 > 2) break;
+    }
   }
-  const ok = v && v.t > 2;
+  v.advanced = t0 != null && v.t - t0 > 2;
+  const ok = v && v.advanced;
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${name.padEnd(11)} ${ep} -> ${JSON.stringify(v)}`);
   await ev('(function(){try{Lampa.Player.close()}catch(e){} return 1})()');
   await sleep(2500);
