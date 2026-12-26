@@ -48,6 +48,8 @@ uafix.net, eneyida.tv, uaserials, uani.fun, anihub …
 
 ### Обмеження
 
+Повний журнал перевірок і рішень — у [RESEARCH.md](RESEARCH.md).
+
 * **UAKino, HDRezka, AniTube, kinoukr.com** відповідають серверним запитам сторінкою анти-бот-перевірки
   (Cloudflare «Just a moment…», «Проверяем, что вы не бот», 403). Плагін **не обходить** такий захист,
   тому ці сайти не підключені. Якщо перевірку знімуть, модуль пишеться за ~30 хв за зразком `src/sources/uafix.js`.

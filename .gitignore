@@ -5,3 +5,4 @@ test/out/
 .dev.vars
 build/
 .diag-key
+LOCAL.md
