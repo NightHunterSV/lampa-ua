@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.5.4';
+  var VERSION = '0.5.5';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -293,11 +293,14 @@
       x.timeout = 40000;
       x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
       x.onload = function () {
+        var j;
         try {
-          ok(JSON.parse(x.responseText));
+          j = JSON.parse(x.responseText);
         } catch (e) {
-          fail('bad json');
+          return fail('bad json');
         }
+        // outside the try: an error while drawing must not be reported as a second answer
+        ok(j);
       };
       x.onerror = function () {
         fail('network');
@@ -734,11 +737,11 @@
 
     if (Lampa.Explorer) {
       // a copy with the fields Explorer would otherwise fill with Russian placeholders
-      var card = $.extend({}, movie);
-      if (!card.title) card.title = card.name || card.original_title || card.original_name || '';
-      if (!card.genres) card.genres = [];
-      if (!card.overview) card.overview = '';
-      explorer = new Lampa.Explorer($.extend({}, object, { movie: card }));
+      var leftCard = $.extend({}, movie);
+      if (!leftCard.title) leftCard.title = leftCard.name || leftCard.original_title || leftCard.original_name || '';
+      if (!leftCard.genres) leftCard.genres = [];
+      if (!leftCard.overview) leftCard.overview = '';
+      explorer = new Lampa.Explorer($.extend({}, object, { movie: leftCard }));
       explorer.appendHead(head);
       explorer.appendFiles(scroll.render());
       html = explorer.render();
@@ -837,6 +840,11 @@
       return !!(r && r.content && r.content.streams && r.content.streams.length);
     }
 
+    function srcName(id) {
+      for (var i = 0; i < sourcesList.length; i++) if (sourcesList[i].id === id) return sourcesList[i].name;
+      return (results[id] && results[id].name) || id;
+    }
+
     function srcIndex(id) {
       for (var i = 0; i < sourcesList.length; i++) if (sourcesList[i].id === id) return i;
       return 999;
@@ -849,7 +857,8 @@
     }
 
     function done(src, r) {
-      if (destroyed) return;
+      // relay retries can report twice (an answer, then a late error): the first one counts
+      if (destroyed || results[src.id]) return;
       pending--;
       results[src.id] = r;
       if (r && r.error) diagLog('source ' + src.id + ' (' + (meta && meta.title) + '): ' + r.error);
@@ -1003,7 +1012,7 @@
       var found = sourcesList.filter(function (s) {
         return hasContent(s.id);
       }).length;
-      var srcLabel = state.source ? results[state.source].name : pending ? 'Пошук…' : '—';
+      var srcLabel = state.source ? srcName(state.source) : pending ? 'Пошук…' : '—';
       // "UAFlix · ще 4": how many other sources have this title too
       if (pending) srcLabel += ' · шукаємо…';
       else if (found > 1 && state.source) srcLabel += ' · ще ' + (found - 1);
