@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.2';
+  var VERSION = '0.6.3';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -1710,10 +1710,29 @@
     var visibleRow = render.find('.full-start-new__buttons');
     if (visibleRow.length) {
       var clone = btn.clone(true);
-      var play = visibleRow.find('.button--play');
-      if (play.length) play.after(clone);
-      else visibleRow.prepend(clone);
+      // first in the row, before «Дивитись», and focused when the page opens
+      visibleRow.prepend(clone);
+      focusButton(clone);
     } else if (!torrent.length) render.find('.full-start__buttons').append(btn);
+  }
+
+  // The page focuses its first button only when nothing was focused before; our button comes
+  // in after that, so move the focus to it while the viewer hasn't moved yet.
+  function focusButton(el) {
+    var tries = 0;
+    (function check() {
+      try {
+        var ctrl = Lampa.Controller.enabled();
+        if (ctrl && ctrl.name === 'full_start' && document.body.contains(el[0])) {
+          var cur = $('.full-start-new__buttons .focus');
+          if (!cur.length || cur.hasClass('button--play')) {
+            Lampa.Controller.collectionFocus(el[0], el.closest('.activity__body').length ? el.closest('.activity__body') : el.parent());
+          }
+          return;
+        }
+      } catch (e) {}
+      if (++tries < 20) setTimeout(check, 100);
+    })();
   }
 
   function addSettings() {
