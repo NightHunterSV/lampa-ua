@@ -40,6 +40,10 @@
 | Filmix (filmixapp API) | ✅ / ⚠️ | З IP Worker (Cloudflare, WAW) більшість тайтлів → «Заблокировано правообладателем» (геоблок); з української IP — повні списки. Браузерний UA Tizen отримує 0 посилань, тому relay з Tizen не допомагає. На **Android** додано relay із заголовками (`device_headers=1` у `plugin/ua.js`, `src/api.js`, `src/core/http.js`, `src/sources/filmix.js`): `Lampa.Reguest().native` виконує запити до `filmixapp` з домашньої IP і чесним `User-Agent: UA-Online-Lampa/<версія>`; заголовки relay обмежені `User-Agent`/`Accept` і на сервері, і в плагіні (перевірено в headless Chrome з моком Android; на реальному Android-пристрої ще не перевірено). |
 | UAFlix, Eneyida, UASerials, UASerial, UAni, KinoStrain, UAFilm, KinoUkr, KinoTron, AnimeON, AnimeUA, BambooUA | ✅ | Див. README. |
 
+### Проксі з домашньої IP (27.12.2026)
+
+Перевірено чесними запитами з домашньої IP: UAKino і пошук KinoUkr → 403 (челендж Cloudflare), AniTube `playlists.php` → 403 без заголовків сторінки, HDRezka/AniHub — заборона/ключ. Тобто блокують тип запиту, а не адресу; проксі нічого з цього не відкриває. Collaps — навпаки, блокує лише IP Cloudflare, тож увімкнено через запити з пристрою. Єдина користь від LAN-проксі на Android-боксі — Filmix для Tizen (ТВ не може надіслати наш UA); користувач вирішив поки не робити.
+
 ## 3. Інші плагіни Lampa (аналіз 12.2026)
 
 | Плагін | Що це | Рішення |
