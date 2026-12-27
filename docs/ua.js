@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.12';
+  var VERSION = '0.6.13';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -2189,7 +2189,22 @@
   function applyTorrents() {
     try {
       var v = window.localStorage.getItem('ua_online_torrents');
-      if (v === 'on' || v === '"on"') window.lampa_settings.torrents_use = true;
+      if (v !== 'on' && v !== '"on"') return;
+      window.lampa_settings.torrents_use = true;
+      // the main settings screen was built before the plugin loaded, without these folders: put the
+      // built-in TorrServer and parser sections back (their own templates, only the folder entry is ours)
+      var reg = Lampa.SettingsApi && Lampa.SettingsApi.allComponents && Lampa.SettingsApi.allComponents();
+      if (!reg) return;
+      var tr = function (k, d) {
+        try {
+          var t = Lampa.Lang.translate(k);
+          return t && t !== k ? t : d;
+        } catch (e) {
+          return d;
+        }
+      };
+      if (!reg.parser) reg.parser = { component: 'parser', name: tr('settings_main_parser', 'Парсер'), icon: '<img src="./img/icons/settings/parser.svg" />', after: 'player' };
+      if (!reg.server) reg.server = { component: 'server', name: tr('settings_main_torrserver', 'TorrServer'), icon: '<img src="./img/icons/settings/server.svg" />', after: 'parser' };
     } catch (e) {}
   }
 
