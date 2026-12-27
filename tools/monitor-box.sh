@@ -1,6 +1,6 @@
 #!/bin/bash
-# Live monitor for the TorrServer TV box. Usage: tools/monitor-box.sh [ip]
-IP=${1:-BOX_IP}
+# Live monitor for a TorrServer Android box. Usage: tools/monitor-box.sh <ip>
+IP=${1:?usage: tools/monitor-box.sh <box ip>}
 S=$IP:5555
 T=http://$IP:8090
 adb connect $S >/dev/null 2>&1

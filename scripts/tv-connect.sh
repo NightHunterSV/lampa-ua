@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # (Re)attach the inspector of Lampa on the TV to localhost:${TV_PORT:-7011}.
-# Usage: TV_IP=TV_IP bash scripts/tv-connect.sh
+# Usage: TV_IP=<tv address> bash scripts/tv-connect.sh   (or put TV_IP in the environment)
 # A running Lampa first answers "closed" to `debug` (it gets closed); the next call launches it with a debug port.
-S=${SDB:-~/tizen-studio/tools/sdb}; IP=${TV_IP:-TV_IP}; APP=${TV_APP:-0SG81L944v.Lampa}; PORT=${TV_PORT:-7011}
+S=${SDB:-~/tizen-studio/tools/sdb}; IP=${TV_IP:?set TV_IP to the TV address}; APP=${TV_APP:-0SG81L944v.Lampa}; PORT=${TV_PORT:-7011}
 $S kill-server >/dev/null 2>&1; sleep 2
 $S connect "$IP" >/dev/null 2>&1 || { sleep 3; $S connect "$IP"; }
 DEV="$IP:26101"
