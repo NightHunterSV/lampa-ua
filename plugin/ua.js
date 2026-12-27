@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.6';
+  var VERSION = '0.6.7';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {

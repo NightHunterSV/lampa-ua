@@ -39,7 +39,7 @@ uafix.net, eneyida.tv, uaserials, uani.fun, anihub …
 | AnimeON (animeon.club) | ✅ аніме через їхнє JSON API, багато студій і субтитри |
 | AnimeUA (animeua.club) | ✅ аніме (DLE + ashdi), десятки озвучок |
 | BambooUA (bambooua.com) | ✅ дорами (і трохи аніме): озвучка та субтитри |
-| Collaps (embed за IMDb id) | ⏸ вимкнено з грудня 2026: embed відповідає 422 на будь-який прямий запит |
+| Collaps (embed за IMDb id) | ✅ через запити з пристрою (з IP сервера — 422) |
 | UAKino, HDRezka, AniTube, пошук kinoukr.com | 🚫 анти-бот-перевірка навіть для звичайних запитів, див. нижче |
 | Filmix (filmix.my) | ✅ з **вашим акаунтом**: прив'язка пристрою в налаштуваннях; українські доріжки першими. Якість: PRO/PRO+ — до 4K, інші акаунти — до 720p |
 | AniHub | 🚫 публічне API (dev.anihub.in.ua) без ключа, але лише каталог — відео в ньому немає |

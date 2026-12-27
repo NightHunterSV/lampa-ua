@@ -36,7 +36,7 @@
 | HDRezka | 🚫 | Антибот + шифровані посилання; з 04.2026 забороняє сторонні застосунки навіть для Premium. |
 | kinoukr.com (пошук) | 🚫 | Антибот. Каталог беремо з відкритої бази Lampac. |
 | AniHub | 🚫 | Відкрите API (dev.anihub.in.ua) — лише каталог; відео — тільки з внутрішнім ключем. Bananya: `has_ukrainian_dub = false`. |
-| Collaps (api.datavex.ws) | ⏸ | З 12.2026 embed відповідає 422 на будь-який прямий запит. Вимкнено (`disabled` у `src/sources/index.js`). |
+| Collaps (api.datavex.ws) | ✅ | 422 лише з IP Cloudflare; з домашньої IP embed і CDN відповідають 200 з чесним UA, без Referer, з будь-яким Origin (27.12.2026). Увімкнено знову через запити з пристрою (0.6.7). |
 | Filmix (filmixapp API) | ✅ / ⚠️ | З IP Worker (Cloudflare, WAW) більшість тайтлів → «Заблокировано правообладателем» (геоблок); з української IP — повні списки. Браузерний UA Tizen отримує 0 посилань, тому relay з Tizen не допомагає. На **Android** додано relay із заголовками (`device_headers=1` у `plugin/ua.js`, `src/api.js`, `src/core/http.js`, `src/sources/filmix.js`): `Lampa.Reguest().native` виконує запити до `filmixapp` з домашньої IP і чесним `User-Agent: UA-Online-Lampa/<версія>`; заголовки relay обмежені `User-Agent`/`Accept` і на сервері, і в плагіні (перевірено в headless Chrome з моком Android; на реальному Android-пристрої ще не перевірено). |
 | UAFlix, Eneyida, UASerials, UASerial, UAni, KinoStrain, UAFilm, KinoUkr, KinoTron, AnimeON, AnimeUA, BambooUA | ✅ | Див. README. |
 

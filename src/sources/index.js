@@ -15,6 +15,6 @@ import klonua from './klonua.js';
 import kinoukr from './kinoukr.js';
 import filmix from './filmix.js';
 
-export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, klonua, kinoukr, filmix, kinotron, uani, animeon, animeua, bambooua];
-// collaps: off since 2026-12 — api.datavex.ws/embed answers 422 to every direct request
-export const disabled = [collaps];
+export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, klonua, kinoukr, filmix, kinotron, uani, animeon, animeua, bambooua, collaps];
+// collaps: 422 from Cloudflare IPs; works from home IPs via device relay (checked 2026-12-27)
+export const disabled = [];
