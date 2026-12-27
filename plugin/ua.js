@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.7';
+  var VERSION = '0.6.8';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -94,6 +94,107 @@
     if (deviceState === true) return false;
     return !isAndroid();
   }
+  // Collaps CDN on Samsung Tizen (AVPlay): links are bound to the User-Agent that opened the embed
+  // page (the TV's own browser), while AVPlay sends its own; and AVPlay plays only the DEFAULT audio
+  // rendition of an HLS master, switching gives silence.
+  var COLLAPS_CDN = /^https:\/\/[a-z0-9.-]+\.interkh\.com\//i;
+  function hasAvplay() {
+    try {
+      return typeof webapis !== 'undefined' && !!webapis.avplay;
+    } catch (e) {
+      return false;
+    }
+  }
+  var avplayPatched = false;
+  function patchAvplay() {
+    if (avplayPatched || !hasAvplay()) return;
+    avplayPatched = true;
+    try {
+      var av = webapis.avplay;
+      var open = av.open;
+      av.open = function (u) {
+        var r = open.apply(av, arguments);
+        // the TV's own browser User-Agent, the one the embed page was opened with
+        if (COLLAPS_CDN.test(u || '') || String(u || '').indexOf('/api/m3u8?') > 0) {
+          try {
+            av.setStreamingProperty('USER_AGENT', navigator.userAgent);
+          } catch (e) {}
+        }
+        return r;
+      };
+    } catch (e) {}
+  }
+  function needsMaster(s) {
+    return hasAvplay() && s && s.audio && COLLAPS_CDN.test(s.file || '');
+  }
+  // reads the master on the TV and asks the API for a short one with the Ukrainian track as DEFAULT;
+  // the playlists and segments still come straight from the CDN
+  function buildMaster(s, cb) {
+    if (s._m3u8) return cb();
+    var x = new XMLHttpRequest();
+    var done = false;
+    function fin() {
+      if (done) return;
+      done = true;
+      cb();
+    }
+    try {
+      x.open('GET', s.file, true);
+      x.timeout = 12000;
+      x.onload = function () {
+        try {
+          var lines = String(x.responseText || '').split(/\r?\n/);
+          var want = -1;
+          for (var n = 0; n < (s.audio || []).length; n++) {
+            if (/укр|ukr|\bua\b/i.test(s.audio[n])) {
+              want = n;
+              break;
+            }
+          }
+          var inf = null;
+          var video = null;
+          var bw = -1;
+          for (var i = 0; i < lines.length; i++) {
+            if (/^#EXT-X-STREAM-INF/.test(lines[i])) {
+              var b = +((lines[i].match(/BANDWIDTH=(\d+)/) || [])[1] || 0);
+              if (b > bw && /AUDIO="/.test(lines[i]) && lines[i + 1] && !/^#/.test(lines[i + 1])) {
+                bw = b;
+                inf = lines[i];
+                video = lines[i + 1].trim();
+              }
+            }
+          }
+          if (!inf) return fin();
+          var group = (inf.match(/AUDIO="([^"]+)"/) || [])[1];
+          var audio = null;
+          var first = null;
+          for (var j = 0; j < lines.length; j++) {
+            var l = lines[j];
+            if (!/^#EXT-X-MEDIA:/.test(l) || !/TYPE=AUDIO/.test(l) || l.indexOf('GROUP-ID="' + group + '"') < 0) continue;
+            var name = (l.match(/NAME="([^"]+)"/) || [])[1] || '';
+            var m = name.match(/(\d+)$/);
+            if (want >= 0 && m && +m[1] === want) audio = l;
+            if (!first && /LANGUAGE="uk"/.test(l)) first = l;
+          }
+          audio = audio || first;
+          if (!audio) return fin();
+          var au = (audio.match(/URI="([^"]+)"/) || [])[1];
+          if (!au || !COLLAPS_CDN.test(video) || !COLLAPS_CDN.test(au)) return fin();
+          var res = (inf.match(/RESOLUTION=(\d+x\d+)/) || [])[1];
+          var codecs = (inf.match(/CODECS="([^"]+)"/) || [])[1];
+          s._m3u8 =
+            api() + '/api/m3u8?v=' + encodeURIComponent(video) + '&a=' + encodeURIComponent(au) + '&n=ukr&bw=' + bw + (res ? '&res=' + res : '') + (codecs ? '&c=' + encodeURIComponent(codecs) : '');
+        } catch (e) {}
+        fin();
+      };
+      x.onerror = fin;
+      x.ontimeout = fin;
+      x.send();
+    } catch (e) {
+      fin();
+    }
+  }
+
   function videoUrl(u) {
     if (u && PROXY_HOSTS.test(u) && needProxy()) return api() + '/api/hls?u=' + encodeURIComponent(u);
     return u;
@@ -1427,7 +1528,7 @@
     }
 
     function fillItem(data, s) {
-      data.url = videoUrl(s.file);
+      data.url = s._m3u8 || videoUrl(s.file);
       if (s.quality) {
         data.quality = {};
         for (var q in s.quality) data.quality[q] = videoUrl(s.quality[q]);
@@ -1437,7 +1538,14 @@
 
     function toPlayer(s) {
       var data = { title: itemTitle(s), timeline: viewOf(s), card: playerCard() };
-      if (s.file) fillItem(data, s);
+      if (s.file && needsMaster(s) && !s._m3u8) {
+        data.url = function (call) {
+          buildMaster(s, function () {
+            fillItem(data, s);
+            call();
+          });
+        };
+      } else if (s.file) fillItem(data, s);
       else {
         // not resolved yet: Lampa calls url(call) when this item is picked in the player
         data.url = function (call) {
@@ -1453,8 +1561,10 @@
               } catch (e) {}
               return;
             }
-            fillItem(data, s);
-            call();
+            buildMaster(needsMaster(s) ? s : { _m3u8: 1 }, function () {
+              fillItem(data, s);
+              call();
+            });
           });
         };
       }
@@ -1489,6 +1599,12 @@
         Lampa.Loading.stop();
       });
       resolve(s, function (ok) {
+        if (ok && needsMaster(s) && !s._m3u8) return buildMaster(s, function () {
+          started(ok);
+        });
+        started(ok);
+      });
+      function started(ok) {
         Lampa.Loading.stop();
         if (!ok) {
           diagLog('resolve failed: ' + (s._src || state.source) + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
@@ -1512,7 +1628,7 @@
         Lampa.Timeline.update(viewOf(s));
         // resolve the next episodes in the background so next/prev start without a wait
         if (s.season) backgroundResolve(list.slice(list.indexOf(s) + 1, list.indexOf(s) + 4));
-      });
+      }
     }
 
     // Multi-audio streams (e.g. Collaps) often default to a non-Ukrainian track: switch the
@@ -1995,6 +2111,7 @@
 
   function start() {
     Lampa.Component.add('ua_online', Component);
+    patchAvplay();
     addStyles();
     addSettings();
     repairFavorites();

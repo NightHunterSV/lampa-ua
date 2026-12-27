@@ -8,8 +8,10 @@ $S connect "$IP" >/dev/null 2>&1 || { sleep 3; $S connect "$IP"; }
 DEV="$IP:26101"
 # start it normally first: `debug` relaunches only an app that is running
 timeout 30 $S -s "$DEV" shell 0 was_execute "$APP" >/dev/null 2>&1; sleep 12
+# `debug APP 300` prints "unrecognized option '--timeout=300'" but then launches with a port; it can take
+# well over a minute, so give it time
 for a in "" 300 "" 300; do
-  OUT=$(timeout 60 $S -s "$DEV" shell 0 debug "$APP" $a 2>&1)
+  OUT=$(timeout 240 $S -s "$DEV" shell 0 debug "$APP" $a 2>&1)
   P=$(echo "$OUT" | grep -o "port: [0-9]*" | grep -o "[0-9]*")
   [ -n "$P" ] && break; sleep 4
 done

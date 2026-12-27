@@ -305,6 +305,30 @@ export async function handleApi(request, env = {}) {
   }
 
   if (url.pathname === '/api/hls') return proxyHls(request, url);
+  // Collaps on Tizen: AVPlay plays only the DEFAULT audio rendition and cannot switch, so the device
+  // reads the master itself and asks for a two-line master with the Ukrainian track as DEFAULT.
+  // Nothing is fetched here: the playlists and segments still come straight from the CDN to the TV.
+  if (url.pathname === '/api/m3u8') {
+    const ok = (u) => /^https:\/\/[a-z0-9.-]+\.interkh\.com\//i.test(u || '');
+    const v = url.searchParams.get('v');
+    const a = url.searchParams.get('a');
+    if (!ok(v) || !ok(a)) return new Response('bad url', { status: 400 });
+    const clean = (x, re, d) => (re.test(x || '') ? x : d);
+    const name = clean(url.searchParams.get('n'), /^[\w\s.()А-Яа-яІіЇїЄєҐґ'-]{1,40}$/, 'ukr');
+    const lang = clean(url.searchParams.get('l'), /^[a-z]{2,3}$/, 'uk');
+    const bw = clean(url.searchParams.get('bw'), /^\d{1,9}$/, '1000000');
+    const res = clean(url.searchParams.get('res'), /^\d{2,5}x\d{2,5}$/, '');
+    const codecs = clean(url.searchParams.get('c'), /^[\w.,]{1,60}$/, 'avc1.64001f,mp4a.40.2');
+    const body = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="${name}",LANGUAGE="${lang}",DEFAULT=YES,AUTOSELECT=YES,URI="${a}"`,
+      `#EXT-X-STREAM-INF:BANDWIDTH=${bw},CODECS="${codecs}"${res ? ',RESOLUTION=' + res : ''},AUDIO="a"`,
+      v,
+      '',
+    ].join('\n');
+    return new Response(body, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } });
+  }
 
   if (url.pathname === '/api/health') return json({ ok: true, sources: sources.length });
   return null;
