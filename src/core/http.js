@@ -46,6 +46,26 @@ export function hostMatches(url, hosts) {
   }
 }
 
+// Header names a device may be asked to send for a relayed URL, lowercased.
+// relay.headerAllow maps host -> names declared by the source (e.g. AniTube:
+// ['referer', 'x-requested-with']); relay.allowHeaders (Android native, or a
+// TV with a LAN proxy) additionally permits User-Agent/Accept. Referer is dropped
+// unless allowHeaders, because XMLHttpRequest (TV/webOS) cannot set it.
+export function relayAllowedHeaders(relay, url) {
+  const names = new Set();
+  if (relay.allowHeaders) {
+    names.add('user-agent');
+    names.add('accept');
+  }
+  try {
+    const host = new URL(url).hostname;
+    for (const n of relay.headerAllow?.[host] || []) {
+      if (n !== 'referer' || relay.allowHeaders) names.add(String(n).toLowerCase());
+    }
+  } catch {}
+  return names;
+}
+
 export function createContext({ timeout = 10000, log = () => {}, relay = null, clientUA = '', auth = null } = {}) {
   // Respect rate limits: on HTTP 429 wait (Retry-After or 3s/6s) and retry, max 2 times.
   async function request(url, opts = {}) {
@@ -78,9 +98,23 @@ export function createContext({ timeout = 10000, log = () => {}, relay = null, c
       if (!relay.need.some((n) => n.url === key)) {
         const need = { url: key };
         if (referer) need.referer = referer;
-        // only headers that describe us honestly (filmix: our own User-Agent); never Referer/Origin/Cookie
-        if (relay.allowHeaders && headers) {
-          const safe = Object.fromEntries(Object.entries(headers).filter(([k, v]) => /^(user-agent|accept)$/i.test(k) && typeof v === 'string'));
+        // Relayed headers are allowlisted per host (relay.headerAllow, from sources that
+        // declare relayHeaders). UA/Accept (filmix: our own User-Agent) need a device that
+        // can set headers (Android native, LAN proxy); Referer likewise — XHR cannot set it, so it is
+        // only forwarded when relay.allowHeaders is set. X-Requested-With can be set by
+        // XHR too, so AniTube's ajax endpoint gets it on TVs as well. Never Origin/Cookie.
+        const allowed = relayAllowedHeaders(relay, key);
+        if (allowed && allowed.size) {
+          const safe = {};
+          for (const [k, v] of Object.entries(headers || {})) {
+            if (typeof v === 'string' && v.length <= 512 && allowed.has(k.toLowerCase())) safe[k] = v;
+          }
+          // the page's own URL as Referer: only for a same-host page (AniTube playlists.php)
+          if (referer && allowed.has('referer')) {
+            try {
+              if (new URL(referer).hostname === new URL(key).hostname) safe.Referer = referer;
+            } catch {}
+          }
           if (Object.keys(safe).length) need.headers = safe;
         }
         relay.need.push(need);

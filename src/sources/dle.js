@@ -13,7 +13,7 @@ function abs(site, u) {
 }
 
 // links to item pages in the search results area
-function searchLinks(site, html, max) {
+export function searchLinks(site, html, max) {
   const host = site.replace(/^https?:\/\//, '').replace(/^www\./, '');
   // results come after the search form; nav menus / "random" links come before it
   let start = Math.max(html.indexOf('berrors'), html.indexOf('dofullsearch'), html.indexOf('search-page'));

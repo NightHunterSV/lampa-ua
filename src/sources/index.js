@@ -14,7 +14,8 @@ import uafilm from './uafilm.js';
 import klonua from './klonua.js';
 import kinoukr from './kinoukr.js';
 import filmix from './filmix.js';
+import anitube from './anitube.js';
 
-export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, klonua, kinoukr, filmix, kinotron, uani, animeon, animeua, bambooua, collaps];
+export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, klonua, kinoukr, filmix, kinotron, uani, animeon, animeua, bambooua, anitube, collaps];
 // collaps: 422 from Cloudflare IPs; works from home IPs via device relay (checked 2026-12-27)
 export const disabled = [];

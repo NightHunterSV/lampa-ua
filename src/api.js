@@ -107,14 +107,28 @@ async function readBody(request) {
 }
 
 // Device relay state; null when relay is off.
-function relayFrom(body, hosts, deviceOk, allowHeaders = false) {
+function relayFrom(body, hosts, deviceOk, allowHeaders = false, headerAllow = null) {
   if (!hosts.length || !deviceOk) return null;
   const pages = body.pages && typeof body.pages === 'object' ? body.pages : {};
-  return { hosts, pages, need: [], allowHeaders: !!allowHeaders };
+  return { hosts, pages, need: [], allowHeaders: !!allowHeaders, headerAllow: headerAllow || {} };
 }
 
+// Sources that declare relayHeaders get their hosts relayed when the device can
+// set headers (device_headers=1: Android native, or a TV with a LAN proxy). relayHeaders may be `true`
+// (filmix: only our own User-Agent/Accept) or a list of header names the
+// source needs (AniTube: Referer + X-Requested-With for its ajax endpoint).
 function headerRelayHosts(list) {
   return list.filter((s) => s.relayHeaders).flatMap((s) => s.hosts || []);
+}
+
+function headerAllowMap(list) {
+  const map = {};
+  for (const s of list) {
+    if (!s.relayHeaders) continue;
+    const names = (Array.isArray(s.relayHeaders) ? s.relayHeaders : ['User-Agent', 'Accept']).map((n) => String(n).toLowerCase());
+    for (const h of s.hosts || []) map[h] = [...new Set([...(map[h] || []), ...names])];
+  }
+  return map;
 }
 
 function authFrom(body) {
@@ -211,7 +225,7 @@ export async function handleApi(request, env = {}) {
     const deviceOk = url.searchParams.get('device') === '1';
     const allowHeaders = deviceOk && url.searchParams.get('device_headers') === '1';
     const rh = allowHeaders ? [...new Set([...relayHosts(env), ...headerRelayHosts(sources)])] : relayHosts(env);
-    const relay = relayFrom(body, rh, deviceOk, allowHeaders);
+    const relay = relayFrom(body, rh, deviceOk, allowHeaders, headerAllowMap(sources));
     const auth = authFrom(body);
     const personal = list.some((s) => s.auth && auth[s.auth]);
     const clientUA = (request.headers.get('user-agent') || '').slice(0, 400);
@@ -245,7 +259,7 @@ export async function handleApi(request, env = {}) {
     const deviceOk = url.searchParams.get('device') === '1';
     const allowHeaders = deviceOk && url.searchParams.get('device_headers') === '1';
     const rh = allowHeaders ? [...new Set([...relayHosts(env), ...headerRelayHosts(sources)])] : relayHosts(env);
-    const relay = relayFrom(body, rh, deviceOk, allowHeaders);
+    const relay = relayFrom(body, rh, deviceOk, allowHeaders, headerAllowMap(sources));
     try {
       const streams = await src.resolve(link, createContext({ timeout: 10000, relay, auth: authFrom(body) }));
       if (relay && relay.need.length) return json({ need: relay.need }, 200, { 'Cache-Control': 'no-store' });
@@ -263,7 +277,7 @@ export async function handleApi(request, env = {}) {
     const deviceOk = url.searchParams.get('device') === '1';
     const allowHeaders = deviceOk && url.searchParams.get('device_headers') === '1';
     const filmixSrc = sources.find((s) => s.id === 'filmix');
-    const relay = allowHeaders && filmixSrc ? relayFrom(body, filmixSrc.hosts || [], true, true) : null;
+    const relay = allowHeaders && filmixSrc ? relayFrom(body, filmixSrc.hosts || [], true, true, headerAllowMap([filmixSrc])) : null;
     const ctx = createContext({ timeout: 10000, relay });
     try {
       if (url.pathname === '/api/filmix/link') {

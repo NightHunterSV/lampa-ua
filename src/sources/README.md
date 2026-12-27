@@ -24,7 +24,10 @@ export default {
 `ctx` is from `src/core/http.js` → `ctx.get(url,{referer,headers})`, `ctx.post(url, bodyObj, opts)`,
 `ctx.json(url)`, `ctx.log(msg)`. It throws `BlockedError` on bot-check pages: **never try to get
 around anti-bot checks** (no UA rotation, no challenge solving, no cookies from browsers). If a site
-is blocked, let the error propagate.
+is blocked, let the error propagate. One exception: a source whose own ajax endpoint requires the
+page's `Referer`/`X-Requested-With` (AniTube `playlists.php`) may declare
+`relayHeaders: ['Referer', 'X-Requested-With']`; relayed devices then send only those two headers,
+only for that source's hosts (Referer only via Android native or the LAN proxy, since XHR cannot set it).
 
 Return `null` when nothing matched. Otherwise a `Content`:
 

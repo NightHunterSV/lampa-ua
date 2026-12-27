@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.15';
+  var VERSION = '0.6.16';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -334,6 +334,55 @@
     }
   }
 
+  // LAN proxy (tools/lan-proxy, address in the settings): XHR on TVs cannot set Referer or
+  // User-Agent, so the few requests that need them go through a small server in the home
+  // network. It only knows these hosts; everything else is still loaded directly.
+  var LAN_KEY = 'ua_online_lan_proxy';
+  var LAN_HOSTS = /^(https:\/\/anitube\.in\.ua|http:\/\/filmixapp\.(cyou|vip))\//i;
+  var lanState = { url: '', ok: false, t: 0 };
+
+  function lanProxy() {
+    var u = String(Lampa.Storage.get(LAN_KEY, '') || '').replace(/\s+/g, '').replace(/\/+$/, '');
+    if (!u) return '';
+    return /^https?:\/\//i.test(u) ? u : 'http://' + u;
+  }
+
+  // cb(true) when the proxy is set and answers; remembered for 5 minutes (a failure: 30 seconds)
+  function lanReady(cb, fresh) {
+    var u = lanProxy();
+    if (!u || isAndroid()) return cb(false);
+    var age = Date.now() - lanState.t;
+    if (!fresh && lanState.url === u && age < (lanState.ok ? 300000 : 30000)) return cb(lanState.ok);
+    function done(v) {
+      lanState = { url: u, ok: v, t: Date.now() };
+      cb(v);
+    }
+    xhrGet(
+      u + '/health',
+      function (text) {
+        done(/"ua-lan-proxy"/.test(text));
+      },
+      function () {
+        done(false);
+      },
+      3000
+    );
+  }
+
+  // Proxy address for a request whose headers XHR cannot set; '' = load it directly.
+  function lanUrl(url, headers) {
+    var u = lanProxy();
+    if (!u || !lanState.ok || lanState.url !== u || !LAN_HOSTS.test(url) || !headers) return '';
+    var h = {};
+    for (var k in headers) if (Object.prototype.hasOwnProperty.call(headers, k)) h[k.toLowerCase()] = headers[k];
+    if (!h.referer && !h['user-agent']) return '';
+    var q = { url: url, ua: h['user-agent'] || 'UA-Online-Lampa/' + VERSION };
+    if (h.referer) q.referer = h.referer;
+    if (h.accept) q.accept = h.accept;
+    if (h['x-requested-with']) q.xrw = 1;
+    return u + '/fetch?' + qs(q);
+  }
+
   // Loads a page on the device. cb(status, text); status 0 = network error.
   // Cookies go along (withCredentials), so a UAFlix login made in the settings applies.
   function deviceRequest(url, post, cb, headers) {
@@ -341,12 +390,17 @@
       var net = new Lampa.Reguest();
       net.timeout(15000);
       var reqParams = { dataType: 'text' };
-      // only what describes us honestly: never Referer, Origin, Cookie or X-Requested-With from the server
+      // Only allowlisted headers from the server: our own User-Agent/Accept, plus
+      // AniTube's ajax endpoint (anitube.in.ua only), which answers 403 without the
+      // page's Referer and X-Requested-With. Never Origin or Cookie.
+      var host = (String(url).match(/^https?:\/\/([^\/]+)/) || [])[1] || '';
+      var pageHeaders = host === 'anitube.in.ua' || host === 'www.anitube.in.ua';
       if (headers) {
         var safe = {};
         var any = false;
         for (var hk in headers) {
-          if (Object.prototype.hasOwnProperty.call(headers, hk) && /^(user-agent|accept)$/i.test(hk) && typeof headers[hk] === 'string') {
+          if (!Object.prototype.hasOwnProperty.call(headers, hk) || typeof headers[hk] !== 'string') continue;
+          if (/^(user-agent|accept)$/i.test(hk) || (pageHeaders && /^(referer|x-requested-with)$/i.test(hk))) {
             safe[hk] = headers[hk];
             any = true;
           }
@@ -369,14 +423,25 @@
     }
     try {
       var x = new XMLHttpRequest();
-      x.open(post ? 'POST' : 'GET', url, true);
+      var viaLan = post ? '' : lanUrl(url, headers);
+      x.open(post ? 'POST' : 'GET', viaLan || url, true);
       x.timeout = 15000;
-      x.withCredentials = true;
+      // the proxy gets no cookies
+      x.withCredentials = !viaLan;
       if (post) x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+      // XHR cannot set Referer (forbidden header; the browser sends the app's
+      // origin), but AniTube's ajax endpoint accepts X-Requested-With from XHR.
+      if (!viaLan && headers && typeof headers['X-Requested-With'] === 'string') {
+        try {
+          x.setRequestHeader('X-Requested-With', headers['X-Requested-With']);
+        } catch (e) {}
+      }
       x.onload = function () {
         cb(x.status || 0, x.responseText || '');
       };
       x.onerror = function () {
+        // check the proxy again before the next search
+        if (viaLan) lanState.t = 0;
         cb(0, '');
       };
       x.ontimeout = function () {
@@ -676,10 +741,15 @@
         });
       }
     } catch (e) {}
-    var left = 3;
+    var left = 4;
     function step() {
       if (--left === 0) cb(r);
     }
+    // the state only, not the address
+    lanReady(function (ok) {
+      r.checks.lan_proxy = lanProxy() ? (ok ? 'ok' : 'no answer') : 'not set';
+      step();
+    });
     detectDevice(function (d) {
       r.checks.device_requests = d;
       if (!d) {
@@ -756,7 +826,12 @@
       if (device) params.device = 1;
       // Android native requests can pass custom headers (e.g. honest User-Agent for Filmix)
       if (device && isAndroid()) params.device_headers = 1;
-      step();
+      if (!device || isAndroid()) return step();
+      // on TVs the LAN proxy sets them
+      lanReady(function (ok) {
+        if (ok) params.device_headers = 1;
+        step();
+      });
     });
     function step() {
       round++;
@@ -771,17 +846,25 @@
         function (json) {
           var r = pick(json) || {};
           if (!r.need || !r.need.length) return ok(json);
-          if (round >= 8 || !params.device) {
+          if (round >= 12 || !params.device) {
             diagLog('relay stopped: ' + path + ' ' + params.source + ' round ' + round + ' device ' + !!params.device);
             return fail('relay');
           }
           var left = r.need.length;
           r.need.forEach(function (n) {
+            var hdrs = n.headers || {};
+            // server already allowlists this, but keep Referer with its headers
+            // (deviceRequest re-checks the host before sending it)
+            if (n.referer && !hdrs.Referer) {
+              hdrs = {};
+              for (var hk in n.headers) if (Object.prototype.hasOwnProperty.call(n.headers, hk)) hdrs[hk] = n.headers[hk];
+              hdrs.Referer = n.referer;
+            }
             deviceRequest(n.url, null, function (status, text) {
               // errors go to the server too: it skips that page instead of failing the source
               pages[n.url] = status >= 200 && status < 400 && text ? text : { status: status, text: text || '' };
               if (--left === 0) step();
-            }, n.headers);
+            }, hdrs);
           });
         },
         fail
@@ -2222,6 +2305,20 @@
       field: {
         name: 'Запити з пристрою',
         description: 'UAFlix і UAni блокують сервер, тому їхні сторінки завантажує сам ТВ або Android',
+      },
+    });
+    Lampa.SettingsApi.addParam({
+      component: 'ua_online',
+      param: { name: LAN_KEY, type: 'input', values: '', default: '', placeholder: 'http://<адреса>:8091' },
+      field: {
+        name: 'LAN-проксі',
+        description: 'Для ТВ: адреса проксі у домашній мережі (tools/lan-proxy). Потрібен для AniTube і Filmix. Порожньо = не використовувати',
+      },
+      onChange: function () {
+        if (!lanProxy()) return;
+        lanReady(function (ok) {
+          Lampa.Noty.show(ok ? 'LAN-проксі працює' : 'LAN-проксі не відповідає');
+        }, true);
       },
     });
     // accounts: buttons whose description shows the current state

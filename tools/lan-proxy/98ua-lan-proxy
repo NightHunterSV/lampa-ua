@@ -1,0 +1,16 @@
+#!/system/bin/sh
+# Boot watchdog for the LAN proxy (SuperSU: /system/su.d/): start it, restart if it died.
+(
+sleep 25
+D=/data/local/ua-lan-proxy
+while true; do
+  P=$(pidof ua-lan-proxy)
+  if [ -z "$P" ]; then
+    # keeps the log of the last run only
+    nohup $D/ua-lan-proxy > $D/log.txt 2>&1 &
+    sleep 3; P=$(pidof ua-lan-proxy)
+  fi
+  [ -n "$P" ] && echo -900 > /proc/$P/oom_score_adj
+  sleep 60
+done
+) &
