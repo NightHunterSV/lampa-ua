@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.9';
+  var VERSION = '0.6.10';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -1582,6 +1582,7 @@
           if (allMode() && s._src) state.source = s._src;
         }
         audioNames = s.audio || null;
+        preferUkAudio();
         remember();
       };
       return data;
@@ -1674,10 +1675,35 @@
       } catch (err) {}
     }
 
+    var ukPoll = null;
     function preferUkAudio() {
       if (!Lampa.PlayerVideo || !Lampa.PlayerVideo.listener) return;
       Lampa.PlayerVideo.listener.remove('tracks', onTracks);
       Lampa.PlayerVideo.listener.follow('tracks', onTracks);
+      // webOS (native HLS in <video>): Lampa does not report these tracks, so switch them directly
+      // once the stream has loaded them
+      clearInterval(ukPoll);
+      var tries = 0;
+      ukPoll = setInterval(function () {
+        if (++tries > 20) return clearInterval(ukPoll);
+        var v;
+        try {
+          v = Lampa.PlayerVideo.video();
+        } catch (e) {}
+        var a = v && v.audioTracks;
+        if (!a || typeof a.length !== 'number' || a.length < 2) return;
+        var uk = -1;
+        var cur = -1;
+        for (var i = 0; i < a.length; i++) {
+          if (uk < 0 && isUkTrack(a[i])) uk = i;
+          if (a[i].enabled) cur = i;
+        }
+        clearInterval(ukPoll);
+        if (uk < 0 || (cur >= 0 && isUkTrack(a[cur]))) return;
+        try {
+          for (var j = 0; j < a.length; j++) a[j].enabled = j === uk;
+        } catch (e) {}
+      }, 1000);
     }
 
     function backgroundResolve(list) {
@@ -1724,11 +1750,12 @@
         var r = results[s.id];
         var n = r && r.content && r.content.streams ? r.content.streams.length : 0;
         var sub = !r ? 'шукаємо…' : r.content ? n + ' ' + (meta.type === 'tv' ? plural(n, 'епізод', 'епізоди', 'епізодів') : plural(n, 'варіант', 'варіанти', 'варіантів')) : r.code === 'BLOCKED' ? 'сайт блокує сервер' : r.error ? 'помилка' : 'не знайдено';
-        return { title: s.name, subtitle: sub, selected: !allMode() && state.source === s.id, id: s.id, ghost: !hasContent(s.id), n: n, rank: r ? (r.content ? 0 : 2) : 1, order: srcIndex(s.id) };
+        return { title: s.name, subtitle: sub, selected: !allMode() && state.source === s.id, id: s.id, ghost: !hasContent(s.id), n: n, rank: r ? (r.content ? 0 : 2) : 1, order: srcIndex(s.id), noUa: srcRank(s.id) >= 1000 ? 1 : 0 };
       });
-      // found (most episodes / variants first), then still searching, then nothing found
+      // found (with a Ukrainian voice first, then most episodes / variants), then still searching,
+      // then nothing found
       items.sort(function (a, b) {
-        return a.rank - b.rank || b.n - a.n || a.order - b.order;
+        return a.rank - b.rank || a.noUa - b.noUa || b.n - a.n || a.order - b.order;
       });
       return items;
     }
