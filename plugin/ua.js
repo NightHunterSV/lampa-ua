@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.14';
+  var VERSION = '0.6.15';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -1323,6 +1323,7 @@
         });
         if (!items.length) message('Порожньо');
         loadImagesAround(resume < 0 ? 0 : resume);
+        if (allMode()) probeRows(items);
         // a movie already playing: sources that answered later join its playlist
         try {
           if (allMode() && Lampa.Player.opened() && lastPlayed && items.indexOf(lastPlayed) >= 0) Lampa.Player.playlist(items.map(toPlayer));
@@ -1373,6 +1374,159 @@
 
     var GENERIC_TITLE = /^(серія\s*\d+|\d+\s*серія|епізод\s*\d+|episode\s*\d+|\d+)$/i;
 
+    // ----- stream probe: the HLS master lists resolution, audio tracks and subtitles -----
+    var probes = {}; // fileKey -> {h, audio:[{lang,name}], subs:[lang]} | false (nothing to learn)
+    var probeWait = {};
+
+    function parseMaster(text) {
+      var r = { h: 0, audio: [], subs: [] };
+      if (!/#EXTM3U/.test(text || '')) return null;
+      var attr = function (line, k) {
+        var m = line.match(new RegExp('(?:^|[,:])' + k + '=(?:"([^"]*)"|([^,]*))'));
+        return m ? m[1] || m[2] || '' : '';
+      };
+      var lines = text.split(/\r?\n/);
+      for (var i = 0; i < lines.length; i++) {
+        var l = lines[i];
+        if (/^#EXT-X-STREAM-INF/.test(l)) {
+          var res = attr(l, 'RESOLUTION').split('x');
+          var h = +res[1] || 0;
+          // no RESOLUTION: the quality is often in the variant's path (…/1080/index.m3u8)
+          if (!h) {
+            var m = String(lines[i + 1] || '').match(/(^|[^0-9])(2160|1440|1080|720|480|360)(p|[^0-9]|$)/);
+            if (m) h = +m[2];
+          }
+          if (h > r.h) r.h = h;
+        } else if (/^#EXT-X-MEDIA/.test(l)) {
+          var type = attr(l, 'TYPE');
+          var lang = attr(l, 'LANGUAGE');
+          var name = attr(l, 'NAME');
+          if (type === 'AUDIO') r.audio.push({ lang: lang, name: name });
+          else if (type === 'SUBTITLES') r.subs.push(lang || name);
+        }
+      }
+      return r;
+    }
+
+    function probe(s, cb) {
+      var f = s.file;
+      if (!f || !/\.m3u8|\/hls\//i.test(f)) return cb(false);
+      var k = fileKey(s);
+      if (probes[k] !== undefined) return cb(probes[k]);
+      if (probeWait[k]) return probeWait[k].push(cb);
+      probeWait[k] = [cb];
+      var done = function (r) {
+        probes[k] = r || false;
+        var w = probeWait[k];
+        delete probeWait[k];
+        w.forEach(function (c) {
+          c(probes[k]);
+        });
+      };
+      try {
+        var x = new XMLHttpRequest();
+        x.open('GET', videoUrl(f), true);
+        x.timeout = 12000;
+        x.onloadend = function () {
+          done(x.status >= 200 && x.status < 400 ? parseMaster(x.responseText) : null);
+        };
+        x.send();
+      } catch (e) {
+        done(null);
+      }
+    }
+
+    // movie rows: few of them, probe all (lazy links are resolved first, as the background resolve does)
+    function probeRows(items) {
+      items.forEach(function (s) {
+        var go = function () {
+          probe(s, function (r) {
+            if (!r || destroyed) return;
+            for (var i = 0; i < cards.length; i++) if (cards[i].s === s) applyProbe(cards[i].el, s, r);
+          });
+        };
+        if (s.file) go();
+        else if (s.link)
+          resolve(s, function (ok) {
+            if (ok) go();
+          });
+      });
+    }
+
+    function langCode(v) {
+      var l = String(v || '').toLowerCase();
+      if (/^(uk|ukr|ua)\b|укр|україн|украин/.test(l)) return 'UA';
+      if (/^(ru|rus)\b|рус|рос/.test(l)) return 'RU';
+      if (/^(en|eng)\b|англ|english/.test(l)) return 'EN';
+      if (/оригінал|оригинал|original/.test(l)) return 'ORIG';
+      var m = l.match(/^[a-z]{2,3}/);
+      return m ? m[0].slice(0, 2).toUpperCase() : '';
+    }
+
+    function badgesHtml(s, pr) {
+      var b = [];
+      var h = pr && pr.h;
+      if (!h && s.quality) {
+        Object.keys(s.quality).forEach(function (q) {
+          var n = parseInt(q, 10) || (/4k|uhd/i.test(q) ? 2160 : 0);
+          if (n > h) h = n;
+        });
+      }
+      if (h) b.push(['hd', h >= 2000 ? '4K' : h >= 1400 ? '1440p' : h >= 1000 ? '1080p' : h >= 700 ? '720p' : h + 'p']);
+      // audio languages: from the stream, else the source's own list (Collaps), else the voice name
+      var langs = [];
+      var add = function (c) {
+        if (c && langs.indexOf(c) < 0) langs.push(c);
+      };
+      if (pr && pr.audio && pr.audio.length)
+        pr.audio.forEach(function (a) {
+          add(langCode(a.lang) || langCode(a.name));
+        });
+      else if (s.audio && s.audio.length)
+        s.audio.forEach(function (a) {
+          add(langCode(a));
+        });
+      langs.sort(function (a, b) {
+        return (a === 'UA' ? 0 : 1) - (b === 'UA' ? 0 : 1);
+      });
+      // a lone UA only when the stream itself says so (on a Ukrainian site it is the default otherwise)
+      if (langs.length > 1 || (langs.length === 1 && (langs[0] !== 'UA' || (pr && pr.audio && pr.audio.length)))) {
+        langs.forEach(function (c) {
+          b.push([c === 'UA' ? 'ua' : c === 'RU' ? 'ru' : 'lang', c]);
+        });
+      } else if (!langs.length) {
+        var kind = audioKind(s.voice);
+        if (kind === 'ru') b.push(['ru', 'RU']);
+        else if (kind === 'orig') b.push(['lang', 'ORIG']);
+      }
+      var subs = (s.subtitles && s.subtitles.length && s.subtitles) || (pr && pr.subs && pr.subs.length && pr.subs) || null;
+      if (subs) {
+        var sl = subLangs(s.subtitles && s.subtitles.length ? s.subtitles : subs.map(function (x) {
+          return { language: x };
+        }));
+        b.push(['sub', 'СУБ' + (sl ? ' ' + sl : '')]);
+      }
+      return b
+        .map(function (x) {
+          return '<span class="ua-badge ua-badge--' + x[0] + '">' + esc(x[1]) + '</span>';
+        })
+        .join('');
+    }
+
+    function applyProbe(el, s, pr) {
+      el.find('.ua-ep__badges').html(badgesHtml(s, pr));
+      // a site that names no voice: say what the stream really has when it isn't Ukrainian
+      if (s._guess && pr.audio && pr.audio.length) {
+        var codes = pr.audio.map(function (a) {
+          return langCode(a.lang) || langCode(a.name);
+        });
+        if (codes.indexOf('UA') < 0 && codes.some(Boolean)) {
+          var t = codes[0] === 'RU' ? 'Російська' : codes[0] === 'EN' ? 'Англійська' : 'Оригінал';
+          el.find('.ua-ep__title').text(t + (s._n ? ' · ' + s._n : ''));
+        }
+      }
+    }
+
     function card(s, index, list) {
       var ep = s.season && episodesInfo[s.season] ? episodesInfo[s.season][s.episode] : null;
       var num = s.season ? s.episode || index + 1 : '';
@@ -1387,7 +1541,10 @@
         var sn = srcName(s._src);
         // always the same layout: the voice large, the source small under it. A source that names no
         // voice (or only itself, "UAFlix" on UAFlix) gets the generic «Українська»
-        if (name.toLowerCase() === sn.toLowerCase()) name = 'Українська';
+        if (name.toLowerCase() === sn.toLowerCase() || name === 'Українська') {
+          name = 'Українська';
+          s._guess = true; // the site names no voice: the stream probe may correct it
+        }
         // «Укр. Дубльований» → «Дубльований» (the list is Ukrainian anyway), «a | b» → «a · b»
         name = name.replace(/\s*\|\s*/g, ' · ').replace(/^(укр\.?|українськ(ий|а|е))\s+(?=\S)/i, '');
         name = name.charAt(0).toUpperCase() + name.slice(1);
@@ -1398,15 +1555,9 @@
         if (ep && ep.runtime) info.push(fmtMinutes(ep.runtime));
         else if (ep && ep.air_date) info.push(ep.air_date.split('-').reverse().join('.'));
       } else if (movie.runtime) info.push(fmtMinutes(movie.runtime));
-      if (s.quality) info.push(Object.keys(s.quality)[0]);
-      // audio language and subtitles only when the voice isn't Ukrainian
+      // quality, audio languages and subtitles go to the badges (filled in more once the stream is probed)
       var audio = audioKind(s.voice);
       if (audio === 'orig' && /^(субтитри|subtitles?|subs?)$/i.test(name)) name = 'Оригінал';
-      if (audio !== 'ua') {
-        if (!/рос\.|оригінал/i.test(name)) info.push(audio === 'ru' ? 'рос. озвучка' : 'оригінал');
-        var langs = subLangs(s.subtitles);
-        if (s.subtitles && s.subtitles.length) info.push(langs ? 'субтитри: ' + langs : 'субтитри');
-      }
       var view = viewOf(s);
       var percent = Math.max(0, Math.min(100, Math.round(view.percent || 0)));
       var watched = percent >= 90;
@@ -1431,12 +1582,16 @@
           '<div class="ua-ep__info">' +
           esc(info.join(' · ')) +
           '</div>' +
+          '<div class="ua-ep__badges">' +
+          badgesHtml(s, probes[fileKey(s)]) +
+          '</div>' +
           (!s.season && percent > 0 && !watched ? '<div class="ua-ep__bar"><div style="width:' + percent + '%"></div></div>' : '') +
           '</div>' +
           '</div>'
       );
       if (watched) el.addClass('ua-ep--watched');
       if (!s.season) el.addClass('ua-ep--row');
+      if (probes[fileKey(s)]) applyProbe(el, s, probes[fileKey(s)]);
       el.on('hover:focus', function () {
         last = el[0];
         lastCard = el[0];
@@ -2169,6 +2324,16 @@
       '.ua-ep--row .ua-ep__body{flex-grow:1;min-width:0;padding-left:1.2em}' +
       '.ua-ep--row .ua-ep__title{margin-top:0;font-size:1.4em}' +
       '.ua-ep--row .ua-ep__info{font-size:1.05em;margin-top:.3em}' +
+      '.ua-ep__badges{margin-top:.15em;line-height:1}' +
+      '.ua-ep__badges:empty{display:none}' +
+      '.ua-badge{display:inline-block;margin:.3em .35em 0 0;padding:.2em .45em;border-radius:.3em;background:rgba(255,255,255,.16);font-size:.8em;font-weight:600;letter-spacing:.02em}' +
+      '.ua-badge--hd{background:rgba(255,255,255,.3)}' +
+      '.ua-badge--ua{background:rgba(40,110,220,.6)}' +
+      '.ua-badge--ru{background:rgba(200,55,55,.65)}' +
+      '.ua-ep.focus .ua-badge{background:rgba(0,0,0,.25)}' +
+      '.ua-ep.focus .ua-badge--hd{background:rgba(0,0,0,.4)}' +
+      '.ua-ep.focus .ua-badge--ua{background:rgba(40,110,220,.85);color:#fff}' +
+      '.ua-ep.focus .ua-badge--ru{background:rgba(200,55,55,.9);color:#fff}' +
       '.ua-ep--row .ua-ep__progress{display:none}' +
       '.ua-ep__bar{margin-top:.6em;height:.35em;border-radius:.2em;background:rgba(255,255,255,.2);max-width:24em}' +
       '.ua-ep__bar>div{height:100%;border-radius:.2em;background:#ffd700}' +
