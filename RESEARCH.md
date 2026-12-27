@@ -65,7 +65,8 @@ TorrServer: обидва ТВ бачать `BOX_IP:8090`; на LG Big Buck Bunny
 **webOS для налагодження:** Developer Mode (акаунт LG розробника, сесія ~50 год), `ares-setup-device` (prisoner@IP:9922,
 ключ через Key Server + passphrase), `ares-inspect --app <id>` → CDP-порт для `scripts/tv.js`. Інспектор працює лише для
 застосунків, встановлених через Dev Mode, тому поставлено окрему копію `lampa.tv.debug` («Lampa (debug)») з офіційного
-`yumata/lampa` `lampa_v3.1.7.ipk` (sha256 a85a0f…3c3c), щоб не замінити основну Lampa (`lampa.tv`).
+`yumata/lampa` `lampa_v3.1.7.ipk` (sha256 a85a0f…3c3c), щоб не замінити основну Lampa (`lampa.tv`). Після тестів видалено (27.12, `ares-install --remove`);
+для нових тестів — перепакувати id/title в `appinfo.json` і `ares-install` знову.
 
 ### Покриття менш популярних тайтлів (27.12.2026)
 
