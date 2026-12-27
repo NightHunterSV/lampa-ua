@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.10';
+  var VERSION = '0.6.11';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -861,6 +861,7 @@
     var cards = []; // rendered episode cards, for lazy images
     var last = null;
     var lastHead = null; // filter button to return to from the list
+    var lastHeadLabel = '';
     var lastCard = null; // card to return to from the filters
     var lastPlayed = null;
     var playList = null; // the list the player's playlist was built from // the item playing / played last (also when switched inside the player)
@@ -1218,6 +1219,7 @@
       b.on('hover:focus', function () {
         last = b[0];
         lastHead = b[0];
+        lastHeadLabel = label;
       });
       return b;
     }
@@ -1270,6 +1272,8 @@
       var focused = null;
       if (keepFocus) {
         for (var f = 0; f < cards.length; f++) if (cards[f].el.hasClass('focus')) focused = cards[f].s;
+        // a side panel or menu has the focus: keep the card the viewer left
+        if (!focused) for (var g = 0; g < cards.length; g++) if (cards[g].el[0] === lastCard) focused = cards[g].s;
       }
       var c = current();
       if (c && state.season && !episodesInfo[state.season] && meta.type === 'tv') {
@@ -1324,7 +1328,13 @@
           if (allMode() && Lampa.Player.opened() && lastPlayed && items.indexOf(lastPlayed) >= 0) Lampa.Player.playlist(items.map(toPlayer));
         } catch (e) {}
       }
-      if (Lampa.Activity.active() && Lampa.Activity.active().activity === self.activity) self.start();
+      // a source that answered late must not close an open select (filters, sources) under the viewer:
+      // the list takes the controller back when the select closes (it toggles «content»)
+      var ctrl = '';
+      try {
+        ctrl = Lampa.Controller.enabled().name;
+      } catch (e) {}
+      if (Lampa.Activity.active() && Lampa.Activity.active().activity === self.activity && ctrl !== 'select' && ctrl !== 'modal') self.start();
       if (last) scroll.update($(last), true);
     }
 
@@ -1399,7 +1409,7 @@
       // finished: a check badge; otherwise a progress bar on every card (empty if not started)
       if (!watched && percent > 0 && view.duration) {
         var left = Math.round((view.duration - view.time) / 60);
-        if (left > 0) info.unshift('ще ' + fmtMinutes(left));
+        if (left > 0 && left < Math.round(view.duration / 60)) info.unshift('ще ' + fmtMinutes(left));
       }
       var el = $(
         '<div class="ua-ep selector">' +
@@ -1874,6 +1884,13 @@
 
     function headTarget() {
       if (lastHead && head[0].contains(lastHead)) return lastHead;
+      // the head was redrawn (a filter was changed): the button with the same label
+      if (lastHeadLabel) {
+        var same = head.children().filter(function () {
+          return $(this).children('span').first().text() === lastHeadLabel;
+        })[0];
+        if (same) return (lastHead = same);
+      }
       return head.children()[0] || null;
     }
 
@@ -1900,6 +1917,7 @@
         // "up" never reached the filters (and "down" from most filters never reached the
         // cards): jump between the two areas from anywhere in the edge row
         up: function () {
+          if (cards.length) touched = true; // the viewer is browsing: a late source must not switch the list
           var f = focusedEl();
           if (f && isCard(f) && inFirstRow(f)) {
             var h = headTarget();
@@ -1909,19 +1927,34 @@
           else Lampa.Controller.toggle('head');
         },
         down: function () {
+          if (cards.length) touched = true; // the viewer is browsing: a late source must not switch the list
           var f = focusedEl();
           if (f && head[0].contains(f)) {
             var c = cardTarget();
             if (c) return Lampa.Controller.collectionFocus(c, focusArea());
           }
-          Navigator.move('down');
+          if (Navigator.canmove('down')) return Navigator.move('down');
+          // the last row is shorter: nothing straight below, so go to its last card
+          if (f && isCard(f)) {
+            for (var i = cards.length - 1; i >= 0; i--) {
+              var el = cards[i].el[0];
+              if (el.offsetTop > f.offsetTop + 4) {
+                last = lastCard = el;
+                Lampa.Controller.collectionFocus(el, focusArea());
+                scroll.update(cards[i].el, true);
+                return;
+              }
+            }
+          }
         },
         left: function () {
+          if (cards.length) touched = true; // the viewer is browsing: a late source must not switch the list
           if (Navigator.canmove('left')) Navigator.move('left');
           else if (explorer) explorer.toggle();
           else Lampa.Controller.toggle('menu');
         },
         right: function () {
+          if (cards.length) touched = true; // the viewer is browsing: a late source must not switch the list
           if (Navigator.canmove('right')) Navigator.move('right');
           // past the last card of a row (or a movie row): all filters in a side panel
           else if (current()) openDrawer();
@@ -2005,7 +2038,7 @@
     Lampa.SettingsApi.addComponent({ component: 'ua_online', name: 'UA Онлайн', icon: ICON });
     Lampa.SettingsApi.addParam({
       component: 'ua_online',
-      param: { name: STORAGE_API, type: 'input', values: '', default: '' },
+      param: { name: STORAGE_API, type: 'input', values: '', default: '', placeholder: 'Типова' },
       field: { name: 'Адреса сервера', description: 'Порожньо = ' + (API || 'не задано') },
       onChange: function () {},
     });
