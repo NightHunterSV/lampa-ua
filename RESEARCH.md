@@ -60,7 +60,7 @@
 | Free Bandera (lampame bo.js) | був вимкнений | видалено |
 | etor, ts-preload | торенти / TorrServer | лишились |
 | quality, cardify | офіційні CUB | лишились |
-| Ліхтар | головна сторінка з українськими студіями | лишився |
+| Ліхтар | головна сторінка з українськими студіями | лишився. Його `.hero-banner.focus{outline:4px solid #fff}` на Tizen 3 малює квадратну рамку довкола заокругленої картки — з 0.6.9 наш плагін замінює її на `box-shadow` |
 
 ## 4. Пастки Lampa (3.5)
 
@@ -93,12 +93,21 @@
 * **ТВ Samsung, Tizen 3.0** (2017): TLS ≤ 1.2, старий WebKit-інспектор приймає **одного** клієнта.
   `scripts/tv-connect.sh` під'єднує інспектор, але **перезапускає Lampa** — не запускати, поки ТВ дивляться.
   `location.reload()` через інспектор рве з'єднання sdb.
+  `sdb shell 0 debug <app> 300` друкує `unrecognized option '--timeout=300'`, але **потім таки** запускає застосунок
+  з портом — на це йде понад хвилину; у скрипті тайм-аут 240 с (27.12.2026).
+  AVPlay: див. Collaps у §2 (UA плеєра, лише `DEFAULT` аудіо-рендишн, DASH не підтримується).
   Скрипти: `scripts/tv.js` (eval), `scripts/tv-history.js` (прохід історії), `scripts/tv-play.js` (відтворення кожного джерела).
 * **Android TV Box** (Android 8.1, WebView/Chrome 70, adb на 5555): TorrServer MatriX на :8090.
   Офіційний застосунок Lampa (lampa-app/LAMPA, `top.rootu.lampa`): 1.14.1 падає в графічному драйвері
   (`EGL_BAD_ACCESS` у RenderThread); 1.13.7 працює (встановлено). Але **WebView 70 падає на будь-якій відповіді 4xx/5xx
   по HTTP/2** (`WebResourceResponse: reasonPhrase can't be empty` — у HTTP/2 немає reason phrase); по HTTP/1.1 — ні.
   Перевірено запитом 404 до Worker (HTTP/2) і до lampa.mx (HTTP/1.1). Лікується оновленням Android System WebView.
+  **27.12.2026:** WebView уже 138 — Lampa 1.13.7 не падає, плагін працює, Collaps грає (у вбудованому плеєрі; на
+  Android без списку доріжок, тож може грати доріжка за замовчуванням). Плеєр Lampa на боксі — вбудований
+  (MX Player вимкнено, тож «Android» не знаходить плеєр). Застосунок пропонує оновлення до 1.14.1 — відхиляти.
+  Плитка «Play Market» лаунчера відкриває відсутній `com.tvbox.yoostore` → лаунчер падає; сам Google Play
+  встановлено, але вхід у Google злетів (`BAD_AUTHENTICATION`). adb на Mac — лише поза пісочницею.
+  Бокс для Lampa через HDMI не використовується; прив'язка Filmix на ньому дала помилку — не розбирали.
 
 ## 6. Перевірки (12.2026)
 
