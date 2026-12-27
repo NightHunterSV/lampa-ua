@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.11';
+  var VERSION = '0.6.12';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -2110,6 +2110,19 @@
         else uafixLogin(refresh);
       }
     );
+    // Lampa builds for LG / Samsung stores ship with torrents switched off (store moderation): no TorrServer
+    // and parser settings, no torrent button. The viewer's own TorrServer needs them back.
+    if (torrentsOff) {
+      Lampa.SettingsApi.addParam({
+        component: 'ua_online',
+        param: { name: 'ua_online_torrents', type: 'select', values: { off: 'Ні (як у збірці)', on: 'Так' }, default: 'off' },
+        field: {
+          name: 'Торренти в Lampa',
+          description: 'Ця збірка Lampa ховає торренти. «Так» повертає налаштування TorrServer і парсера та кнопку «Торренти» (для свого TorrServer). Після зміни перезапустіть Lampa',
+        },
+        onChange: applyTorrents,
+      });
+    }
     Lampa.SettingsApi.addParam({
       component: 'ua_online',
       param: { name: 'ua_online_diag', type: 'button' },
@@ -2172,7 +2185,19 @@
     $('<style id="ua-online-style">' + css + '</style>').appendTo('head');
   }
 
+  var torrentsOff = false;
+  function applyTorrents() {
+    try {
+      var v = window.localStorage.getItem('ua_online_torrents');
+      if (v === 'on' || v === '"on"') window.lampa_settings.torrents_use = true;
+    } catch (e) {}
+  }
+
   function start() {
+    try {
+      torrentsOff = !!window.lampa_settings && !window.lampa_settings.torrents_use;
+    } catch (e) {}
+    applyTorrents();
     Lampa.Component.add('ua_online', Component);
     patchAvplay();
     addStyles();
