@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.8';
+  var VERSION = '0.6.9';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -2105,7 +2105,10 @@
       '.ua-online--button svg{width:1.6em;height:1.6em}' +
       '.ua-fx-link>div{margin-bottom:.8em;line-height:1.4}' +
       '.ua-fx-link__code{font-size:3em;font-weight:700;letter-spacing:.2em;text-align:center;color:#ffd700}' +
-      '.ua-fx-link__status{opacity:.6;text-align:center}';
+      '.ua-fx-link__status{opacity:.6;text-align:center}' +
+      // Likhtar's hero banner: its focus `outline` stays square around the rounded card on old WebKit
+      // (Tizen 3); a box-shadow ring follows the corners
+      '.hero-banner.focus{outline:none !important;box-shadow:0 0 0 .25em #fff,0 10px 30px rgba(0,0,0,.8) !important}';
     $('<style id="ua-online-style">' + css + '</style>').appendTo('head');
   }
 

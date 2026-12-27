@@ -10,7 +10,7 @@ const UA_RE = /ukr|укр|україн|украин|так\s?треба|dniprofi
 const QUALITY_TAG = /^(\d{3,4}p?\+?|4k|uhd|sdr|hdr10\+?|hdr|hevc|ac3|dolby.*|\+ua|ukr|rus|eng)$/i;
 
 // the API leaves the links out for browser User-Agents; we name ourselves honestly
-const HEADERS = { 'User-Agent': 'UA-Online-Lampa/0.6.8', Accept: 'application/json' };
+const HEADERS = { 'User-Agent': 'UA-Online-Lampa/0.6.9', Accept: 'application/json' };
 
 const profiles = new Map(); // token -> {pro, t}
 
