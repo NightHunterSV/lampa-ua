@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.13';
+  var VERSION = '0.6.14';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -1385,9 +1385,13 @@
       var info = [];
       if (!s.season && s._src && allMode()) {
         var sn = srcName(s._src);
-        // generic voice ("UAFlix" on UAFlix): the source name alone
-        if (name.toLowerCase() === sn.toLowerCase() || name === 'Українська') name = sn;
-        else info.push(sn);
+        // always the same layout: the voice large, the source small under it. A source that names no
+        // voice (or only itself, "UAFlix" on UAFlix) gets the generic «Українська»
+        if (name.toLowerCase() === sn.toLowerCase()) name = 'Українська';
+        // «Укр. Дубльований» → «Дубльований» (the list is Ukrainian anyway), «a | b» → «a · b»
+        name = name.replace(/\s*\|\s*/g, ' · ').replace(/^(укр\.?|українськ(ий|а|е))\s+(?=\S)/i, '');
+        name = name.charAt(0).toUpperCase() + name.slice(1);
+        info.push(sn);
         if (s._n) name += ' · ' + s._n;
       }
       if (s.season) {
