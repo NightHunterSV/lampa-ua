@@ -3,6 +3,7 @@
 // with each request. Without a linked device the source stays silent.
 // Quality follows the account: PRO / PRO+ get everything, other accounts up to 720p.
 import { pickBest, searchQueries } from '../core/match.js';
+import { CLIENT_UA } from '../core/client.js';
 
 const HOSTS = ['http://filmixapp.cyou', 'http://filmixapp.vip'];
 
@@ -10,7 +11,7 @@ const UA_RE = /ukr|укр|україн|украин|так\s?треба|dniprofi
 const QUALITY_TAG = /^(\d{3,4}p?\+?|4k|uhd|sdr|hdr10\+?|hdr|hevc|ac3|dolby.*|\+ua|ukr|rus|eng)$/i;
 
 // the API leaves the links out for browser User-Agents; we name ourselves honestly
-const HEADERS = { 'User-Agent': 'UA-Online-Lampa/0.6.16', Accept: 'application/json' };
+const HEADERS = { 'User-Agent': CLIENT_UA, Accept: 'application/json' };
 
 const profiles = new Map(); // token -> {pro, t}
 

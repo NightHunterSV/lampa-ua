@@ -9,6 +9,7 @@ export default {
   site: 'https://uafix.net', // base URL
   types: ['movie', 'tv'],    // which meta.type it can serve; add 'anime' if anime-only
   animeOnly: false,          // true => only queried when meta.is_anime
+  fallback: false,           // true => the plugin asks it only when every other source found nothing (YouTube)
   async find(meta, ctx) { ... return Content | null }
 }
 ```

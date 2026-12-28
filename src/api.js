@@ -205,8 +205,10 @@ export async function handleApi(request, env = {}) {
   if (url.pathname === '/api/sources') {
     const rh = relayHosts(env);
     return json(
-      sources.map(({ id, name, site, types, animeOnly, auth, hosts = [] }) => ({
+      sources.map(({ id, name, site, types, animeOnly, auth, fallback, hosts = [] }) => ({
         id, name, site, types, animeOnly,
+        // set: ask this source only when every other one found nothing (YouTube)
+        fallback: fallback || undefined,
         // set: the source needs the viewer's account (plugin settings)
         auth: auth || undefined,
         // true: works only when the device can fetch pages itself (TV / Android apps)
@@ -235,13 +237,17 @@ export async function handleApi(request, env = {}) {
     if (hit && Date.now() - hit.t < TTL) return json(hit.data, 200, { 'X-Cache': 'HIT' });
     // debug=1: request log for each source, with tokens and ids hidden (for diagnostics)
     const debug = url.searchParams.get('debug') === '1';
-    const results = await Promise.all(
-      list.map((s) => {
-        const lines = [];
-        const log = debug ? (m) => lines.push(String(m).replace(/(user_dev_(token|id)=)[^&\s]+/g, '$1…').slice(0, 300)) : undefined;
-        return runSource(s, meta, { relay: relay && { ...relay, need: [] }, clientUA, auth, log }).then((r) => (debug ? { ...r, log: lines } : r));
-      }),
-    );
+    const run = (group) =>
+      Promise.all(
+        group.map((s) => {
+          const lines = [];
+          const log = debug ? (m) => lines.push(String(m).replace(/(user_dev_(token|id)=)[^&\s]+/g, '$1…').slice(0, 300)) : undefined;
+          return runSource(s, meta, { relay: relay && { ...relay, need: [] }, clientUA, auth, log }).then((r) => (debug ? { ...r, log: lines } : r));
+        }),
+      );
+    // all sources at once: fallback sources (YouTube) only when the others found nothing
+    let results = await run(only ? list : list.filter((s) => !s.fallback));
+    if (!only && !results.some((r) => r.content)) results = results.concat(await run(list.filter((s) => s.fallback)));
     const data = { meta, results };
     // results built from device-fetched pages may carry links bound to that device's IP, and
     // account-based results belong to one viewer: no shared cache

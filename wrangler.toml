@@ -12,8 +12,9 @@ fallthrough = true
 # uafix.net, ashdi.vip (UAni videos) and anitube.in.ua block Cloudflare IPs. Their pages are
 # fetched by the viewer's device (TV / Android Lampa apps) and sent to the Worker for parsing
 # ("device relay"). AniTube's ajax endpoint additionally needs Referer/X-Requested-With
-# (relayHeaders in src/sources/anitube.js).
-RELAY_HOSTS = "uafix.net,ashdi.vip,api.datavex.ws,anitube.in.ua"
+# (relayHeaders in src/sources/anitube.js). m.youtube.com: YouTube watch pages with a playlist
+# (src/sources/youtube.js) — Google sends Cloudflare to its bot check / EU cookie consent.
+RELAY_HOSTS = "uafix.net,ashdi.vip,api.datavex.ws,anitube.in.ua,m.youtube.com"
 DISABLED_SOURCES = ""
 
 # diagnostics reports from the plugin settings (sanitized on the device), kept 7 days

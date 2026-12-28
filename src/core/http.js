@@ -18,6 +18,8 @@ const BOT_MARKERS = [
   'Проверяем, что вы не бот',
   '/cdn-cgi/challenge-platform/',
   'cf-chl-',
+  // Google / YouTube «unusual traffic» page (www.google.com/sorry/...)
+  'google.com/sorry/',
 ];
 
 function looksBlocked(status, text) {
@@ -81,7 +83,7 @@ export function createContext({ timeout = 10000, log = () => {}, relay = null, c
     }
   }
 
-  async function requestOnce(url, { method = 'GET', headers = {}, body, referer, raw = false } = {}) {
+  async function requestOnce(url, { method = 'GET', headers = {}, body, referer, raw = false, redirect = 'follow' } = {}) {
     if (relay && method === 'GET' && !raw && hostMatches(url, relay.hosts)) {
       const key = url.split('#')[0];
       // a page is the text, or {status, text} when the device got an HTTP error (e.g. 403 for guests)
@@ -139,8 +141,15 @@ export function createContext({ timeout = 10000, log = () => {}, relay = null, c
     const t = setTimeout(() => ctrl.abort(), timeout);
     const started = Date.now();
     try {
-      const res = await fetch(url, { method, headers: h, body, redirect: 'follow', signal: ctrl.signal });
+      const res = await fetch(url, { method, headers: h, body, redirect, signal: ctrl.signal });
       if (raw) return res;
+      // redirect: 'manual' — a bot check is a redirect to it (Google's «sorry» page loops otherwise)
+      if (res.status >= 300 && res.status < 400) {
+        const to = res.headers.get('location') || '';
+        log(`${method} ${url} -> ${res.status} ${to.slice(0, 120)}`);
+        if (/^https?:\/\/(www\.)?google\.[a-z.]+\/sorry\//.test(to)) throw new BlockedError(url, true);
+        throw new Error(`HTTP ${res.status} redirect for ${url}`);
+      }
       const text = await res.text();
       log(`${method} ${url} -> ${res.status} ${text.length}b ${Date.now() - started}ms`);
       if (res.status === 429 && !BOT_MARKERS.some((m) => text.includes(m))) {

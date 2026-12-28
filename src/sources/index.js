@@ -15,7 +15,10 @@ import klonua from './klonua.js';
 import kinoukr from './kinoukr.js';
 import filmix from './filmix.js';
 import anitube from './anitube.js';
+import mikai from './mikai.js';
+import youtube from './youtube.js';
 
-export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, klonua, kinoukr, filmix, kinotron, uani, animeon, animeua, bambooua, anitube, collaps];
+export const sources = [uafix, eneyida, uaserials, uaserialtv, kinostrain, uafilm, klonua, kinoukr, filmix, kinotron, uani, animeon, mikai, animeua, bambooua, anitube, collaps, youtube];
+// youtube: `fallback` — the plugin asks it only when every other source came back empty
 // collaps: 422 from Cloudflare IPs; works from home IPs via device relay (checked 2026-12-27)
 export const disabled = [];
