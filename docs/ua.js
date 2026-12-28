@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.16';
+  var VERSION = '0.6.17';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -935,6 +935,8 @@
     var grid = $('<div class="ua-online__grid"></div>');
     var meta = null;
     var sourcesList = [];
+    var fallbackList = []; // asked only when every other source found nothing (YouTube)
+    var fallbackOn = false;
     var results = {}; // id -> result
     var pending = 0;
     var saved = loadChoice(movie.id);
@@ -1020,15 +1022,24 @@
         api() + '/api/sources',
         function (list) {
           detectDevice(function (device) {
-            sourcesList = (list || []).filter(function (s) {
+            var usable = (list || []).filter(function (s) {
               if (s.animeOnly && !meta.is_anime) return false;
               if (s.device && !device) return false;
               if (s.auth && !hasAuth(s.auth)) return false;
               return !s.types || s.types.indexOf(meta.type) >= 0;
             });
-            if (!sourcesList.length) return empty('Немає джерел для цього типу контенту');
-            pending = sourcesList.length;
-            sourcesList.forEach(querySource);
+            sourcesList = usable.filter(function (s) {
+              return !s.fallback;
+            });
+            fallbackList = usable.filter(function (s) {
+              return s.fallback;
+            });
+            if (!usable.length) return empty('Немає джерел для цього типу контенту');
+            if (!sourcesList.length) startFallback();
+            else {
+              pending = sourcesList.length;
+              sourcesList.forEach(querySource);
+            }
             draw();
           });
         },
@@ -1064,6 +1075,26 @@
           done(src, { error: String(err) });
         }
       );
+    }
+
+    // nothing anywhere: now the fallback sources (they join the list only from here on)
+    function startFallback() {
+      var list = fallbackList;
+      fallbackList = [];
+      fallbackOn = true;
+      pending += list.length;
+      list.forEach(function (s) {
+        sourcesList.push(s);
+      });
+      diagLog('nothing found (' + (meta && meta.title) + '), asking ' + list.map(function (s) {
+        return s.id;
+      }).join(', '));
+      list.forEach(querySource);
+    }
+
+    function anyContent() {
+      for (var i = 0; i < sourcesList.length; i++) if (hasContent(sourcesList[i].id)) return true;
+      return false;
     }
 
     function hasContent(id) {
@@ -1106,13 +1137,16 @@
           x._src = src.id;
         });
       }
+      var fell = !pending && fallbackList.length && !anyContent();
+      if (fell) startFallback();
       // movies: one list of every variant from every source, no source to pick
       if (allMode()) {
         if (r && r.error) diagLog('source ' + src.id + ' (' + (meta && meta.title) + '): ' + r.error);
-        if (hasContent(src.id) || !pending) return draw(true);
+        if (hasContent(src.id) || !pending || fell) return draw(true);
         return drawHead();
       }
       if (r && r.error) diagLog('source ' + src.id + ' (' + (meta && meta.title) + '): ' + r.error);
+      if (fell) return draw();
       if (
         !state.source ||
         (!touched && src.id === saved.source && state.source !== src.id && hasContent(src.id)) ||
@@ -1189,8 +1223,9 @@
     }
 
     function fileKey(s) {
-      var f = s.file || s.link || '';
-      return String(f).replace(/^https?:/, '').split('?')[0];
+      var f = String(s.file || s.link || '').replace(/^https?:/, '');
+      // YouTube: the video is in the query (watch?v=…)
+      return /^\/\/(www\.|m\.)?youtube\.com\/watch\?/.test(f) ? f : f.split('?')[0];
     }
 
     function voiceOf(s) {
@@ -1376,7 +1411,9 @@
           return hasContent(s.id);
         }).length;
         message(
-          pending
+          pending && fallbackOn
+            ? 'Ніде не знайдено. Шукаємо на офіційних каналах YouTube…'
+            : pending
             ? 'Шукаємо в ' + pending + ' ' + plural(pending, 'джерелі', 'джерелах', 'джерелах') + '…'
             : found
               ? 'Оберіть джерело'
