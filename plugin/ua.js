@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.20';
+  var VERSION = '0.6.21';
   var API = '__UA_API__';
   if (API.indexOf('__') === 0) {
     try {
@@ -1938,8 +1938,21 @@
         audioNames = s.audio || null;
         preferUkAudio();
         remember();
+        markHistory(); // keep the card fronted as the player moves to the next episode
       };
       return data;
+    }
+
+    // Lampa's own online does this when a title is played: move the card to the front of the
+    // 'history' favourite (adding it if missing, trimming to 100). The main-screen «Продовжити»
+    // row is that history list in order, capped at 19 and filtered by kind — so a title watched
+    // through the plugin, if the plugin never fronts it, keeps its old spot and slides down the
+    // row or off it, even though its per-episode progress (Timeline, the same hash Lampa uses) is
+    // right. Reference plugins (UAFresh, UAKino) front the card for exactly this reason.
+    function markHistory() {
+      try {
+        if (movie && movie.id && Lampa.Favorite && Lampa.Favorite.add) Lampa.Favorite.add('history', movie, 100);
+      } catch (e) {}
     }
 
     function play(s, list) {
@@ -1950,6 +1963,7 @@
         if (allMode() && s._src) state.source = s._src;
       }
       remember();
+      markHistory();
       Lampa.Loading.start(function () {
         Lampa.Loading.stop();
       });
