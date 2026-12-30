@@ -24,7 +24,7 @@ function newsIdOf(html, url) {
   return fromAjax || fromField || fromUrl;
 }
 
-function userHashOf(html) {
+export function userHashOf(html) {
   return (
     // DLE stores the ajax token as dle_login_hash (the guest hash for anonymous
     // visitors); playlists.php wants it as user_hash. This is the reliable source.
@@ -41,6 +41,12 @@ function playlistsUrl(html, url) {
   if (!id) return null;
   const hash = userHashOf(html);
   return `${SITE}/engine/ajax/playlists.php?news_id=${id}&xfield=playlist${hash ? '&user_hash=' + encodeURIComponent(hash) : ''}`;
+}
+
+// DLE answers do=search with the results page only when the pager params are present; with
+// just story= it returns the empty search shell (no results). Keep them, or search breaks.
+export function searchUrl(q) {
+  return `${SITE}/index.php?do=search&subaction=search&search_start=0&full_search=0&result_from=1&story=${encodeURIComponent(q)}`;
 }
 
 const VOD = /^https:\/\/ashdi\.vip\/vod\/\d+$/;
@@ -152,9 +158,7 @@ export default {
   async find(meta, ctx) {
     const tried = new Set();
     for (const q of searchQueries(meta, 1)) {
-      // DLE answers do=search with the results page only when the pager params are
-      // present; with just story= it returns the empty search shell (no results).
-      const html = await ctx.get(`${SITE}/index.php?do=search&subaction=search&search_start=0&full_search=0&result_from=1&story=${encodeURIComponent(q)}`);
+      const html = await ctx.get(searchUrl(q));
       const links = searchLinks(SITE, html, 8).filter((u) => !tried.has(u)).slice(0, 4);
       const ranked = [];
       for (const u of links) {

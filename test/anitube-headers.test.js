@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createContext, NeedFetchError } from '../src/core/http.js';
 import { handleApi } from '../src/api.js';
-import anitube, { playlistItems, streamsFromPlaylists } from '../src/sources/anitube.js';
+import anitube, { playlistItems, streamsFromPlaylists, searchUrl, userHashOf } from '../src/sources/anitube.js';
 
 const PAGE = 'https://anitube.in.ua/123-test.html';
 const HASH = '0123456789abcdef0123456789abcdef01234567';
@@ -183,4 +183,25 @@ test('playlists tree: series are lazy, films are resolved, a series is not a fil
 test('a missing player page is reported to the relay, not swallowed', async () => {
   const ctx = { get: async (u) => { throw new NeedFetchError(u); } };
   await assert.rejects(() => streamsFromPlaylists(ctx, tree([['https://ashdi.vip/vod/9', '0_0_0_0', 'ФІЛЬМ']]), PAGE), NeedFetchError);
+});
+
+// DLE's do=search needs the pager params, or it returns the empty search shell — no results.
+test('search URL carries the DLE pager params and the encoded query', () => {
+  const u = searchUrl('Монолог травниці');
+  assert.match(u, /[?&]do=search\b/);
+  assert.match(u, /[?&]subaction=search\b/);
+  assert.match(u, /[?&]search_start=0\b/);
+  assert.match(u, /[?&]full_search=0\b/);
+  assert.match(u, /[?&]result_from=1\b/);
+  assert.ok(u.includes('story=' + encodeURIComponent('Монолог травниці')));
+});
+
+// playlists.php wants the token as user_hash, but DLE emits it as dle_login_hash for guests.
+test('user hash comes from dle_login_hash first, else other token forms, else empty', () => {
+  assert.equal(userHashOf("var dle_login_hash = '" + HASH + "';"), HASH);
+  // dle_login_hash wins even when a user_hash field is also on the page
+  assert.equal(userHashOf('<input name="user_hash" value="deadbeef"><script>var dle_login_hash="' + HASH + '"</script>'), HASH);
+  assert.equal(userHashOf('user_hash: "abc123_X-"'), 'abc123_X-');
+  assert.equal(userHashOf('<input name="user_hash" value="field0ne">'), 'field0ne');
+  assert.equal(userHashOf('<p>no hash anywhere on this page</p>'), '');
 });
