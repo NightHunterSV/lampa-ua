@@ -3,7 +3,7 @@
 // Pages: films are /movie-<slug>, series are /<slug>/season-N[-xx]; every page embeds a
 // hdvbua.pro PlayerJS iframe (JSON playlist: seasons → voices → episodes). Season pages usually
 // share one embed; when they don't, the distinct embeds are merged.
-import { pickBest, stripTags, yearOk, searchQueries } from '../core/match.js';
+import { pickBest, titleScore, titleLike, stripTags, yearOk, searchQueries } from '../core/match.js';
 import { extractPlayer } from '../players/playerjs.js';
 
 const SITE = 'https://uaserial.tv';
@@ -37,11 +37,14 @@ const playlist = (ctx, url) =>
 async function load(best, meta, ctx) {
   const html = await ctx.get(best.url);
   const orig = (html.match(/<div class="original">([^<]*)<\/div>/) || [])[1];
-  // cards have no original title: verify it on the page. When the year could not be checked
-  // (series card) or the card was only found by the original-title query, it must match exactly.
+  // cards have no original title: verify it on the page. A card whose own title and year matched
+  // may have the original title with a subtitle («Death Note: Desu nôto» for «Death Note»). When
+  // the year could not be checked (series card) or the card was taken on trust (viaOrig), the
+  // whole original title must match.
   if (orig && meta.original_title) {
-    const o = pickBest([{ title: stripTags(orig) }], { ...meta, year: undefined }, { minScore: 0.8 });
-    if (!o || ((!best.year || best.viaOrig) && o.score < 1)) return null;
+    const o = stripTags(orig);
+    const checked = best.year && !best.viaOrig;
+    if (!(titleScore(o, meta) >= 1 || (checked && titleLike(o, meta)))) return null;
   } else if (best.viaOrig) return null;
   let embeds = embedsOf(html);
 
@@ -93,11 +96,21 @@ export default {
       .filter(Boolean)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
+    // a series card may carry the number of its latest season («Магічна битва 3»): take it without
+    // the number, on trust, and let the original title on its page decide
+    for (const c of cands) {
+      if (meta.type !== 'tv' || c.type !== 'tv' || ranked.some((r) => r.url === c.url)) continue;
+      const bare = c.title.replace(/\s+\d{1,2}$/, '');
+      const b = bare !== c.title && pickBest([{ ...c, title: bare }], meta, { minScore: 0.8 });
+      if (b) ranked.push({ ...b, title: c.title, viaOrig: true });
+    }
     // the site's Ukrainian title may differ from TMDB's ("Розрив" vs "Відділ"): try the top hits of
     // the original-title search, verified by the original title on their page
     for (const c of byOrig) {
       if (ranked.some((r) => r.url === c.url) || (c.type && c.type !== meta.type)) continue;
       const year = c.type === 'tv' && c.year > meta.year ? undefined : c.year;
+      // a film found only by its original title needs its year: namesakes differ by nothing else
+      if (meta.type === 'movie' && meta.year && !year) continue;
       if (yearOk(year, meta.year)) ranked.push({ ...c, year, viaOrig: true });
     }
     for (const c of ranked) {

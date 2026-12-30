@@ -52,5 +52,10 @@ for ashdi / zetvideo / tortuga style iframes).
 
 Matching must be strict enough not to return a wrong title: use `pickBest` (title + year).
 Try `meta.title` (Ukrainian) first, then `meta.original_title`.
+`pickBest` accepts a candidate only when its whole title (or original title) equals one of the card's
+names — a card name that is just a word or a prefix of the candidate is not a match — and the year is
+within one of the card's. A film candidate without a year is refused, so give candidates their `year`
+(read it on the title's page if the search results have none, passing `{...meta, year: undefined}` for
+the first pass). For films the API also drops files whose own name states another year (`fileYearOk`).
 
 Test with: `node scripts/try-source.js <id> "<title>" "<original title>" <year> movie|tv`

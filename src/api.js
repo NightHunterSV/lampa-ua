@@ -6,6 +6,7 @@
 import { createContext } from './core/http.js';
 import { sources as allSources } from './sources/index.js';
 import { filmixLink, filmixCheck } from './sources/filmix.js';
+import { fileYearOk } from './core/match.js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -53,8 +54,17 @@ export function applicable(src, meta) {
 // A movie must not come back as a series: some sites keep a film as "season 1, episode 1"
 // (shown as one «Серія 1» tile) — flatten that; several episodes mean the site matched a
 // series instead of the film, so drop the result.
+// Nor as another film: a page with the right title and year may still embed a namesake's player
+// (UAFilm's «Крижане серце», 2013, played the 2010 horror «Frozen»). Where the file's own name
+// states its year, it must be the card's.
 export function shapeFor(meta, content, log) {
   if (!content || meta.type !== 'movie' || !Array.isArray(content.streams)) return content || null;
+  const own = content.streams.filter((x) => !x.file || fileYearOk(x.file, meta.year));
+  if (own.length < content.streams.length) {
+    if (log) log(`file of another year dropped (${content.streams.length - own.length}): ${content.url || ''}`);
+    if (!own.length) return null;
+    content = { ...content, streams: own };
+  }
   const eps = new Set(content.streams.filter((x) => x.season).map((x) => x.season + ':' + (x.episode || 1)));
   if (!eps.size) return content;
   if (eps.size > 1) {
