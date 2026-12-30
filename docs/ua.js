@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.18';
+  var VERSION = '0.6.19';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -206,8 +206,52 @@
   // when it can play HLS. Only the Android app and only direct ashdi links: on other hosts hls.js
   // works and is what switches audio tracks (Collaps: the Ukrainian one) and adapts the quality;
   // Tizen, webOS and browsers keep Lampa's own choice.
+  // Not with Lampa's sound normalization on: it routes the sound through Web Audio, which gives
+  // silence for a video loaded without CORS (see plainVideo).
   function nativeHls(u) {
-    return typeof u === 'string' && /\.m3u8/i.test(u) && PROXY_HOSTS.test(u) && isAndroid();
+    return typeof u === 'string' && /\.m3u8/i.test(u) && PROXY_HOSTS.test(u) && isAndroid() && !Lampa.Storage.field('player_normalization');
+  }
+  // The mark alone is not enough: the WebView's own HLS needs two more things from Lampa's <video>
+  // (measured on WebView 138).
+  // 1. No crossorigin attribute. Lampa sets "anonymous", the WebView then asks for the segments
+  //    with CORS as well and gives up with MEDIA_ERR_SRC_NOT_SUPPORTED.
+  // 2. No seeking while paused. Such a seek reads through every segment on the way to the new
+  //    position (a minute for the 16th minute of a film, two for the 50th), and Lampa pauses
+  //    before every seek: resuming, rewinding, switching the quality. Started first, the same
+  //    seek takes a second or two; Lampa calls play() after each of its seeks anyway.
+  // Lampa makes a new <video> for every item and for every quality switch.
+  function plainVideo() {
+    try {
+      var d = Lampa.Player.playdata();
+      var v = Lampa.PlayerVideo.video();
+      if (!d || d.hls_type !== 'native' || !nativeHls(d.url) || !v || !v.removeAttribute || v.ua_plain) return;
+      v.ua_plain = true;
+      v.removeAttribute('crossorigin');
+      var time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+      if (!time || !time.set) return;
+      Object.defineProperty(v, 'currentTime', {
+        configurable: true,
+        get: function () {
+          return time.get.call(v);
+        },
+        set: function (t) {
+          if (v.paused) {
+            try {
+              var p = v.play();
+              if (p && p['catch']) p['catch'](function () {});
+            } catch (e) {}
+          }
+          time.set.call(v, t);
+        }
+      });
+    } catch (e) {}
+  }
+  // 'ready' comes when the <video> of a new item exists and its link is not loaded yet; 'quality'
+  // after Lampa's own handler has made the next <video>, still before the WebView starts loading.
+  function patchNativeVideo() {
+    if (!isAndroid() || !Lampa.Player.listener || !Lampa.PlayerPanel || !Lampa.PlayerPanel.listener) return;
+    Lampa.Player.listener.follow('ready', plainVideo);
+    Lampa.PlayerPanel.listener.follow('quality', plainVideo);
   }
 
   function yearOf(movie) {
@@ -2529,6 +2573,7 @@
     applyTorrents();
     Lampa.Component.add('ua_online', Component);
     patchAvplay();
+    patchNativeVideo();
     addStyles();
     addSettings();
     repairFavorites();
