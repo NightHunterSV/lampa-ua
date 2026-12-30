@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.19';
+  var VERSION = '0.6.21';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -1806,9 +1806,19 @@
       }
     }
 
+    // Why a resolve came back empty, for the message shown to the viewer. 'empty' is the common
+    // one: the source lists an episode but has no stream we can play for it yet — e.g. the newest
+    // episode uploaded only to players the plugin skips (moonanime, fenix), ashdi not yet. 'error'
+    // is a failed request (network, relay, the site down).
+    function resolveFailMsg(reason) {
+      return reason === 'empty'
+        ? 'Цю серію ще не додано в сумісному плеєрі — спробуйте інше джерело'
+        : 'Не вдалося отримати посилання на відео';
+    }
+
     function resolve(s, cb) {
       if (s.file) return cb(true);
-      if (!s.link) return cb(false);
+      if (!s.link) return cb(false, 'empty');
       relayCall(
         '/api/resolve',
         { source: s._src || state.source, link: s.link },
@@ -1827,10 +1837,10 @@
             if (pick.quality) s.quality = pick.quality;
             if (pick.subtitles) s.subtitles = pick.subtitles;
             cb(true);
-          } else cb(false);
+          } else cb(false, 'empty');
         },
         function () {
-          cb(false);
+          cb(false, 'error');
         }
       );
     }
@@ -1893,10 +1903,10 @@
       else {
         // not resolved yet: Lampa calls url(call) when this item is picked in the player
         data.url = function (call) {
-          resolve(s, function (ok) {
+          resolve(s, function (ok, reason) {
             if (!ok) {
-              diagLog('resolve failed (playlist): ' + (s._src || state.source) + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
-              Lampa.Noty.show('Не вдалося отримати посилання на відео');
+              diagLog('resolve failed (playlist): ' + (reason || '') + ' ' + (s._src || state.source) + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
+              Lampa.Noty.show(resolveFailMsg(reason));
               lastPlayed = s; // back in the list: on the item that failed
               // Lampa stays in «loading» and ignores other lazy items until the player is closed:
               // close it, the list shows where we were
@@ -1928,8 +1938,21 @@
         audioNames = s.audio || null;
         preferUkAudio();
         remember();
+        markHistory(); // keep the card fronted as the player moves to the next episode
       };
       return data;
+    }
+
+    // Lampa's own online does this when a title is played: move the card to the front of the
+    // 'history' favourite (adding it if missing, trimming to 100). The main-screen «Продовжити»
+    // row is that history list in order, capped at 19 and filtered by kind — so a title watched
+    // through the plugin, if the plugin never fronts it, keeps its old spot and slides down the
+    // row or off it, even though its per-episode progress (Timeline, the same hash Lampa uses) is
+    // right. Reference plugins (UAFresh, UAKino) front the card for exactly this reason.
+    function markHistory() {
+      try {
+        if (movie && movie.id && Lampa.Favorite && Lampa.Favorite.add) Lampa.Favorite.add('history', movie, 100);
+      } catch (e) {}
     }
 
     function play(s, list) {
@@ -1940,20 +1963,21 @@
         if (allMode() && s._src) state.source = s._src;
       }
       remember();
+      markHistory();
       Lampa.Loading.start(function () {
         Lampa.Loading.stop();
       });
-      resolve(s, function (ok) {
+      resolve(s, function (ok, reason) {
         if (ok && needsMaster(s) && !s._m3u8) return buildMaster(s, function () {
           started(ok);
         });
-        started(ok);
+        started(ok, reason);
       });
-      function started(ok) {
+      function started(ok, reason) {
         Lampa.Loading.stop();
         if (!ok) {
-          diagLog('resolve failed: ' + (s._src || state.source) + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
-          return Lampa.Noty.show('Не вдалося отримати посилання на відео');
+          diagLog('resolve failed: ' + (reason || '') + ' ' + (s._src || state.source) + ' ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : ''));
+          return Lampa.Noty.show(resolveFailMsg(reason));
         }
         var data = toPlayer(s);
         diagLog('play: ' + (s._src || state.source) + ' · ' + (s.voice || '') + (s.season ? ' S' + s.season + 'E' + s.episode : '') + ' · ' + String(data.url).split('?')[0].slice(0, 120));
