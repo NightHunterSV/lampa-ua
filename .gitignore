@@ -6,3 +6,4 @@ test/out/
 build/
 .diag-key
 LOCAL.md
+box-kit/

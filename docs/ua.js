@@ -8,7 +8,7 @@
   if (window.ua_online_plugin) return;
   window.ua_online_plugin = true;
 
-  var VERSION = '0.6.17';
+  var VERSION = '0.6.18';
   var API = "https://lampa-ua.lampa-ua.workers.dev";
   if (API.indexOf('__') === 0) {
     try {
@@ -84,7 +84,8 @@
   }
   // Some video hosts (ashdi.vip) restrict CORS on segments to their own origin. hls.js in the
   // browser / TV web apps then can't load them, so those go through the plugin server.
-  // The Android app plays via a native player without CORS, so it gets direct links.
+  // The Android app gets direct links: its external players have no CORS, and for the built-in
+  // one the item is marked for the WebView's own HLS (nativeHls below).
   var PROXY_HOSTS = /^https:\/\/([a-z0-9-]+\.)*ashdi\.vip\//i;
   function needProxy() {
     var mode = Lampa.Storage.get('ua_online_proxy', 'auto');
@@ -198,6 +199,15 @@
   function videoUrl(u) {
     if (u && PROXY_HOSTS.test(u) && needProxy()) return api() + '/api/hls?u=' + encodeURIComponent(u);
     return u;
+  }
+  // Lampa's built-in player takes hls.js whenever Chrome is newer than 120, also in the Android
+  // app's WebView, and hls.js cannot load ashdi segments there (CORS, see PROXY_HOSTS): the video
+  // hangs at 0:00 with no error. An item marked hls_type 'native' is played by the WebView itself
+  // when it can play HLS. Only the Android app and only direct ashdi links: on other hosts hls.js
+  // works and is what switches audio tracks (Collaps: the Ukrainian one) and adapts the quality;
+  // Tizen, webOS and browsers keep Lampa's own choice.
+  function nativeHls(u) {
+    return typeof u === 'string' && /\.m3u8/i.test(u) && PROXY_HOSTS.test(u) && isAndroid();
   }
 
   function yearOf(movie) {
@@ -1818,6 +1828,7 @@
 
     function fillItem(data, s) {
       data.url = s._m3u8 || videoUrl(s.file);
+      if (nativeHls(data.url)) data.hls_type = 'native';
       if (s.quality) {
         data.quality = {};
         for (var q in s.quality) data.quality[q] = videoUrl(s.quality[q]);
